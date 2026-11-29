@@ -40,7 +40,51 @@ const GIFT_CATALOG = Object.freeze([
 const GIFT_MAP = new Map(GIFT_CATALOG.map((g) => [g.id, g]));
 
 const repo = new PostgresRepository();
-const store = new RoomStore(repo);
+
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastToRoom(room, payload) {
+  if (!room) return;
+  sendJson(room.hostWs, payload);
+  room.viewers.forEach((viewerWs) => sendJson(viewerWs, payload));
+}
+
+function broadcastRoomList() {
+  const list = store.listPublicRooms();
+  wss.clients.forEach((client) => {
+    sendJson(client, { type: 'rooms-list', rooms: list });
+  });
+}
+
+async function handleStoreEvents(events) {
+  for (const ev of events) {
+    if (ev.type === 'room-ended') {
+      if (ev.ingressId && ingressClient) {
+        ingressClient.deleteIngress(ev.ingressId).catch(() => {});
+      }
+      ev.viewers.forEach((viewerWs) => {
+        sendJson(viewerWs, { type: 'room-ended', roomId: ev.roomId });
+      });
+    } else if (ev.type === 'viewer-left') {
+      sendJson(ev.room.hostWs, {
+        type: 'viewer-left',
+        viewerId: ev.viewerId,
+        viewersCount: ev.viewersCount
+      });
+      ev.room.viewers.forEach((v) => {
+        sendJson(v, { type: 'viewers-count', viewersCount: ev.viewersCount });
+      });
+    } else if (ev.type === 'rooms-changed') {
+      broadcastRoomList();
+    }
+  }
+}
+
+const store = new RoomStore(repo, handleStoreEvents);
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
@@ -72,7 +116,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.9.0',
+    version: '1.9.1',
     dbConnected: repo.enabled,
     sfuEnabled,
     rtmpIngressEnabled: Boolean(ingressClient),
@@ -157,12 +201,16 @@ app.post('/api/livekit/rtmp-ingress', async (req, res) => {
     return res.status(403).json({ error: 'Solo el anfitrión de la sala puede crear RTMP Ingress.' });
   }
 
-  try {
-    if (room.ingressId) {
-      await ingressClient.deleteIngress(room.ingressId).catch(() => {});
-      room.ingressId = null;
-    }
+  if (room.ingressId && room.rtmpUrl && room.streamKey) {
+    return res.status(200).json({
+      ok: true,
+      ingressId: room.ingressId,
+      rtmpUrl: room.rtmpUrl,
+      streamKey: room.streamKey
+    });
+  }
 
+  try {
     const ingress = await ingressClient.createIngress(IngressInput.RTMP_INPUT, {
       name: `starvibe_${roomId}`,
       roomName: roomId,
@@ -171,12 +219,14 @@ app.post('/api/livekit/rtmp-ingress', async (req, res) => {
     });
 
     room.ingressId = ingress.ingressId || null;
+    room.rtmpUrl = ingress.url || '';
+    room.streamKey = ingress.streamKey || '';
 
     return res.status(200).json({
       ok: true,
-      ingressId: ingress.ingressId,
-      rtmpUrl: ingress.url,
-      streamKey: ingress.streamKey
+      ingressId: room.ingressId,
+      rtmpUrl: room.rtmpUrl,
+      streamKey: room.streamKey
     });
   } catch (err) {
     console.error('Error creando RTMP Ingress en LiveKit:', err);
@@ -190,49 +240,6 @@ app.get('*', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.sendFile(path.join(__dirname, 'index.html'));
 });
-
-function sendJson(ws, payload) {
-  if (ws && ws.readyState === ws.OPEN) {
-    ws.send(JSON.stringify(payload));
-  }
-}
-
-function broadcastToRoom(room, payload) {
-  if (!room) return;
-  sendJson(room.hostWs, payload);
-  room.viewers.forEach((viewerWs) => sendJson(viewerWs, payload));
-}
-
-function broadcastRoomList() {
-  const list = store.listPublicRooms();
-  wss.clients.forEach((client) => {
-    sendJson(client, { type: 'rooms-list', rooms: list });
-  });
-}
-
-async function handleStoreEvents(events) {
-  for (const ev of events) {
-    if (ev.type === 'room-ended') {
-      if (ev.ingressId && ingressClient) {
-        ingressClient.deleteIngress(ev.ingressId).catch(() => {});
-      }
-      ev.viewers.forEach((viewerWs) => {
-        sendJson(viewerWs, { type: 'room-ended', roomId: ev.roomId });
-      });
-    } else if (ev.type === 'viewer-left') {
-      sendJson(ev.room.hostWs, {
-        type: 'viewer-left',
-        viewerId: ev.viewerId,
-        viewersCount: ev.viewersCount
-      });
-      ev.room.viewers.forEach((v) => {
-        sendJson(v, { type: 'viewers-count', viewersCount: ev.viewersCount });
-      });
-    } else if (ev.type === 'rooms-changed') {
-      broadcastRoomList();
-    }
-  }
-}
 
 wss.on('connection', (ws) => {
   const fallbackId = `u_${Math.random().toString(36).slice(2, 10)}`;
@@ -270,6 +277,9 @@ wss.on('connection', (ws) => {
         displayName: ws.displayName,
         role: (existing && existing.role) || 'viewer'
       });
+
+      const activeHostRoom = store.reclaimHostRoom(msg.activeRoomId, ws);
+
       sendJson(ws, {
         type: 'identity-ready',
         userId: ws.clientId,
@@ -278,7 +288,20 @@ wss.on('connection', (ws) => {
         earnedCoins: wallet.earned_coins,
         sfuEnabled,
         rtmpIngressEnabled: Boolean(ingressClient),
-        giftCatalog: GIFT_CATALOG
+        giftCatalog: GIFT_CATALOG,
+        reclaimedRoom: activeHostRoom
+          ? {
+              roomId: activeHostRoom.roomId,
+              title: activeHostRoom.title,
+              hostName: activeHostRoom.hostName,
+              streamMode: activeHostRoom.streamMode,
+              rtmpUrl: activeHostRoom.rtmpUrl || '',
+              streamKey: activeHostRoom.streamKey || '',
+              viewersCount: activeHostRoom.viewers.size,
+              likesCount: activeHostRoom.likesCount,
+              giftCoins: activeHostRoom.totalGiftCoins
+            }
+          : null
       });
       return;
     }
@@ -307,7 +330,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
       const room = await store.createRoom({
         hostWs: ws,
         title: msg.title,
@@ -328,7 +351,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
       const res = await store.joinRoom(msg.roomId, ws, msg.viewerName);
       if (!res.ok) {
         sendJson(ws, {
@@ -542,17 +565,17 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'leave-room' || msg.type === 'end-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
     }
   });
 
   ws.on('close', async () => {
-    await handleStoreEvents(await store.removeClientFromRoom(ws));
+    await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: false }));
   });
 });
 
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server v1.9.0 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
+  console.log(`StarVibe Live Server v1.9.1 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });

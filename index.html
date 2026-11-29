@@ -243,7 +243,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;">
-        Cámara o Juego RTMP + SFU LiveKit + Regalos (v1.9.0).
+        Cámara o Juego RTMP + SFU LiveKit + Regalos (v1.9.1).
       </p>
       <div class="wallet-bar">
         <span>Saldo: <strong id="idleCoinsText" style="color:#fbbf24;">500</strong> 🪙 • Ganadas: <strong id="idleEarnedText" style="color:#4ade80;">0</strong> 💎</span>
@@ -262,7 +262,7 @@
     <section id="viewGameSetup" class="panel hidden">
       <h2 style="font-size:1.05rem; margin-bottom:6px; color:#c4b5fd;">🎮 Configurar Live de Juego (RTMP)</h2>
       <p style="font-size:0.82rem; color:var(--muted); margin-bottom:10px; line-height:1.35;">
-        Crea tu sala y obtén la <strong>URL RTMP</strong> y <strong>Clave</strong> para transmitir la pantalla de tu celular desde <em>PRISM Live Studio</em>, <em>Streamlabs</em> o <em>Larix Broadcaster</em> con audio interno del juego.
+        Crea tu sala y obtén la <strong>URL RTMP</strong> y <strong>Clave</strong> para transmitir la pantalla de tu celular desde <em>PRISM Live Studio</em>, <em>Streamlabs</em> o <em>Larix Broadcaster</em>. Tu sala quedará abierta aunque cambies de app para pegar los datos.
       </p>
       <input id="inputGameTitle" class="field" type="text" maxlength="60" placeholder="Título de tu partida en vivo..." />
       <button id="btnStartGameRoom" class="btn btn-game" type="button">Generar sala y clave RTMP</button>
@@ -274,7 +274,7 @@
       <div id="rtmpCredentialsBox" class="rtmp-card hidden">
         <div class="rtmp-title">📡 Datos RTMP para tu App de Pantalla</div>
         <div class="rtmp-sub">
-          Pega estos datos en <strong>RTMP personalizado</strong> dentro de PRISM Live / Streamlabs / Larix, inicia la transmisión ahí y luego abre tu juego:
+          Copia la <strong>URL</strong> y luego la <strong>Key</strong> en <em>PRISM Live Studio</em>. Puedes ir y volver entre apps sin perder esta sala:
         </div>
         <div class="rtmp-row">
           <span style="font-size:0.72rem; color:#a1a1aa;">URL:</span>
@@ -396,6 +396,35 @@
       try {
         if (name) localStorage.setItem('starvibe_nickname_v1', name);
       } catch (_) {}
+    }
+
+    function saveActiveRtmpSession(data) {
+      try {
+        if (!data) {
+          sessionStorage.removeItem('starvibe_rtmp_session_v1');
+          localStorage.removeItem('starvibe_rtmp_session_v1');
+        } else {
+          const raw = JSON.stringify({ ...data, savedAt: Date.now() });
+          sessionStorage.setItem('starvibe_rtmp_session_v1', raw);
+          localStorage.setItem('starvibe_rtmp_session_v1', raw);
+        }
+      } catch (_) {}
+    }
+
+    function loadActiveRtmpSession() {
+      try {
+        const raw = sessionStorage.getItem('starvibe_rtmp_session_v1') || localStorage.getItem('starvibe_rtmp_session_v1');
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.roomId) return null;
+        if (Date.now() - (parsed.savedAt || 0) > 20 * 60 * 1000) {
+          saveActiveRtmpSession(null);
+          return null;
+        }
+        return parsed;
+      } catch (_) {
+        return null;
+      }
     }
 
     async function copyTextSafe(text, label, setLog) {
@@ -772,6 +801,7 @@
     let currentState = LIVE_STATES.IDLE;
     let currentRoomId = null;
     let currentRoomStreamMode = 'camera';
+    let previousLiveState = null;
     let viewersCount = 0;
     let likesCount = 0;
     let roomGiftCoins = 0;
@@ -885,7 +915,7 @@
         roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount} • 🪙 ${roomGiftCoins}`;
       } else if (currentState === LIVE_STATES.RECONNECTING) {
         liveTag.textContent = 'RECONECTANDO';
-        roomTag.textContent = 'Verificando red';
+        roomTag.textContent = 'Restaurando sala...';
       }
     }
 
@@ -989,7 +1019,9 @@
       const isCameraHost = currentState === LIVE_STATES.LIVE_HOST && currentRoomStreamMode !== 'rtmp';
       hostMediaControls.classList.toggle('hidden', !isCameraHost);
 
-      const isRtmpHost = currentState === LIVE_STATES.LIVE_HOST && currentRoomStreamMode === 'rtmp';
+      const isRtmpHost =
+        (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.RECONNECTING) &&
+        currentRoomStreamMode === 'rtmp';
       rtmpCredentialsBox.classList.toggle('hidden', !isRtmpHost);
 
       chatOverlay.classList.toggle('hidden', ![LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER].includes(currentState));
@@ -1056,17 +1088,19 @@
     }
 
     function endSession(showSummary = true, summaryText = null) {
-      if (currentState === LIVE_STATES.LIVE_HOST) {
+      if (currentState === LIVE_STATES.LIVE_HOST || (currentState === LIVE_STATES.RECONNECTING && currentRoomId)) {
         wsSend({ type: 'end-room', roomId: currentRoomId });
       } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
         wsSend({ type: 'leave-room', roomId: currentRoomId });
       }
+      saveActiveRtmpSession(null);
       media.destroy();
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
       giftBannerLayer.innerHTML = '';
       currentRoomId = null;
       currentRoomStreamMode = 'camera';
+      previousLiveState = null;
       rtmpUrlVal.textContent = 'Generando...';
       rtmpKeyVal.textContent = 'Generando...';
       viewersCount = 0;
@@ -1087,14 +1121,17 @@
 
       ws.onopen = () => {
         setLog('Conectado en tiempo real.');
+        const savedRtmp = loadActiveRtmpSession();
+        const candidateRoomId = currentRoomId || (savedRtmp && savedRtmp.roomId) || null;
         wsSend({
           type: 'auth-identity',
           userId: persistentUserId,
-          displayName: inputNickname.value.trim().slice(0, 24)
+          displayName: inputNickname.value.trim().slice(0, 24),
+          activeRoomId: candidateRoomId
         });
         wsSend({ type: 'get-rooms' });
         clearInterval(pingTimer);
-        pingTimer = setInterval(() => wsSend({ type: 'ping' }), 20000);
+        pingTimer = setInterval(() => wsSend({ type: 'ping' }), 15000);
       };
 
       ws.onmessage = async (event) => {
@@ -1125,6 +1162,40 @@
           if (!inputNickname.value.trim() && msg.displayName && !msg.displayName.startsWith('Usuario_')) {
             inputNickname.value = msg.displayName;
             saveNickname(msg.displayName);
+          }
+
+          if (msg.reclaimedRoom && msg.reclaimedRoom.roomId) {
+            const rec = msg.reclaimedRoom;
+            currentRoomId = rec.roomId;
+            currentRoomStreamMode = rec.streamMode || 'rtmp';
+            viewersCount = rec.viewersCount || 0;
+            likesCount = rec.likesCount || 0;
+            roomGiftCoins = rec.giftCoins || 0;
+            if (rec.rtmpUrl) rtmpUrlVal.textContent = rec.rtmpUrl;
+            if (rec.streamKey) rtmpKeyVal.textContent = rec.streamKey;
+            setState(LIVE_STATES.LIVE_HOST);
+            setLog('Sala RTMP recuperada. Copia tu Stream Key o inicia tu juego.');
+            if (!media.sfuActive && (msg.sfuEnabled || serverSfuEnabled)) {
+              try {
+                const tok = await requestSfuToken(rec.roomId);
+                if (tok.sfuEnabled && tok.token && tok.wsUrl) {
+                  await media.connectSfuViewer({
+                    wsUrl: tok.wsUrl,
+                    token: tok.token,
+                    muteAudio: true,
+                    containScreen: true
+                  });
+                }
+              } catch (_) {}
+            }
+          } else if (currentState === LIVE_STATES.RECONNECTING) {
+            if (previousLiveState === LIVE_STATES.LIVE_VIEWER && currentRoomId) {
+              joinRoom(currentRoomId, currentRoomStreamMode);
+            } else {
+              saveActiveRtmpSession(null);
+              setState(LIVE_STATES.IDLE);
+              setLog('Listo para iniciar o ver un live.');
+            }
           }
         } else if (msg.type === 'wallet-updated') {
           if (typeof msg.coinsBalance === 'number') myCoinsBalance = msg.coinsBalance;
@@ -1160,13 +1231,20 @@
           setState(LIVE_STATES.LIVE_HOST);
 
           if (currentRoomStreamMode === 'rtmp') {
-            appendChatSystem('Sala de juego creada. Copia la URL RTMP y Stream Key en tu app de pantalla.');
+            saveActiveRtmpSession({ roomId: msg.roomId, title: msg.title });
+            appendChatSystem('Sala de juego creada. Copia la URL RTMP y Stream Key en PRISM Live Studio.');
             setLog('Generando credenciales RTMP en LiveKit...');
             try {
               const ing = await createRtmpIngressForRoom(msg.roomId);
               rtmpUrlVal.textContent = ing.rtmpUrl || '';
               rtmpKeyVal.textContent = ing.streamKey || '';
-              setLog('RTMP listo. Inicia la transmisión desde PRISM / Streamlabs / Larix.');
+              saveActiveRtmpSession({
+                roomId: msg.roomId,
+                title: msg.title,
+                rtmpUrl: ing.rtmpUrl || '',
+                streamKey: ing.streamKey || ''
+              });
+              setLog('RTMP listo. Copia URL y Key sin miedo a perder la sala.');
 
               const tok = await requestSfuToken(msg.roomId);
               if (tok.sfuEnabled && tok.token && tok.wsUrl) {
@@ -1268,12 +1346,28 @@
       ws.onclose = () => {
         clearInterval(pingTimer);
         if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
+          previousLiveState = currentState;
           setState(LIVE_STATES.RECONNECTING);
           setLog('Reconectando...');
         }
-        setTimeout(connectSocket, 2000);
+        setTimeout(connectSocket, 1500);
       };
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+          connectSocket();
+        } else if (ws.readyState === WebSocket.OPEN && currentState === LIVE_STATES.RECONNECTING) {
+          wsSend({
+            type: 'auth-identity',
+            userId: persistentUserId,
+            displayName: inputNickname.value.trim().slice(0, 24),
+            activeRoomId: currentRoomId
+          });
+        }
+      }
+    });
 
     renderGiftCatalog();
     updateWalletUI();
@@ -1281,7 +1375,7 @@
     inputNickname.addEventListener('change', () => {
       const nick = inputNickname.value.trim().slice(0, 24);
       saveNickname(nick);
-      wsSend({ type: 'auth-identity', userId: persistentUserId, displayName: nick });
+      wsSend({ type: 'auth-identity', userId: persistentUserId, displayName: nick, activeRoomId: currentRoomId });
     });
 
     document.getElementById('btnTopupCoins').addEventListener('click', () => {
@@ -1390,7 +1484,6 @@
     });
     document.getElementById('btnBackHome').addEventListener('click', () => endSession(false));
 
-    window.addEventListener('beforeunload', () => endSession(false));
     connectSocket();
   </script>
 </body>

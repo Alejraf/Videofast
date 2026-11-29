@@ -51,7 +51,7 @@ export class PostgresRepository {
       const sql = fs.readFileSync(schemaPath, 'utf8');
       await this.pool.query(sql);
       this.enabled = true;
-      console.log('StarVibe DB conectada y esquema v1.9.0 verificado.');
+      console.log('StarVibe DB conectada y esquema v1.9.1 verificado.');
       return true;
     } catch (err) {
       this.enabled = false;
