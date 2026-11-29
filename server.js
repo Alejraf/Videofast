@@ -60,10 +60,11 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.8.0',
+    version: '1.8.1',
     dbConnected: repo.enabled,
     sfuEnabled,
     giftsEnabled: true,
+    screenGameModeEnabled: true,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
@@ -487,5 +488,5 @@ wss.on('connection', (ws) => {
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server v1.8.0 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
+  console.log(`StarVibe Live Server v1.8.1 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });

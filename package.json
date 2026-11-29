@@ -1,8 +1,8 @@
 {
   "name": "starvibe-live",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
-  "description": "StarVibe - Bloque 4 Regalos Virtuales + SFU LiveKit + Identidad persistente + Postgres",
+  "description": "StarVibe - v1.8.1 Modo Juego (Pantalla) + Regalos Virtuales + SFU LiveKit + Postgres",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

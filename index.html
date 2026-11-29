@@ -42,6 +42,8 @@
     .btn-primary { background: var(--live); color: #fff; }
     .btn-secondary { background: #27272a; color: var(--text); }
     .btn-accent { background: var(--accent); color: #09090b; }
+    .btn-game { background: linear-gradient(90deg, #7c3aed, #2563eb); color: #fff; }
+    .start-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .wallet-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       background: #09090b; border: 1px solid var(--border); border-radius: 12px;
@@ -65,6 +67,7 @@
       background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
     }
     video { width: 100%; height: 100%; object-fit: cover; }
+    video.contain-screen { object-fit: contain; background: #000; }
     .overlay-top {
       position: absolute; top: 10px; left: 10px; right: 10px;
       display: flex; justify-content: space-between; align-items: center; gap: 8px; z-index: 5;
@@ -118,39 +121,38 @@
       pointer-events: none;
     }
     .chat-feed {
-      max-height: 145px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+      max-height: 145px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
       padding-right: 4px; pointer-events: auto;
       mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
       -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
     }
     .chat-msg {
-  align-self: flex-start;
-  background: transparent;
-  border: none;
-  padding: 4px 6px;
-  border-radius: 8px;
-  font-size: 0.84rem;
-  line-height: 1.3;
-  max-width: 94%;
-  word-break: break-word;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75);
-}
-.chat-msg.system { color: #fbbf24; font-size: 0.76rem; }
-.chat-msg.gift-log {
-  background: transparent;
-  border: none;
-  color: #fde68a;
-  font-weight: 700;
-}
-    
+      align-self: flex-start;
+      background: transparent;
+      border: none;
+      padding: 3px 6px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      line-height: 1.3;
+      max-width: 94%;
+      word-break: break-word;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96), 0 0 8px rgba(0, 0, 0, 0.78);
+    }
+    .chat-msg.system { color: #fbbf24; font-size: 0.78rem; }
+    .chat-msg.gift-log {
+      background: transparent;
+      border: none;
+      color: #fde68a;
+      font-weight: 700;
+    }
     .chat-author { font-weight: 700; color: var(--accent); margin-right: 5px; }
     .chat-author.host { color: #f87171; }
     .btn-mod {
-      margin-left: 6px; background: #27272a; color: #e4e4e7; border: none; border-radius: 6px;
+      margin-left: 6px; background: rgba(39, 39, 42, 0.82); color: #e4e4e7; border: none; border-radius: 6px;
       padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
     }
     .btn-kick {
-      margin-left: 4px; background: #7f1d1d; color: #fecaca; border: none; border-radius: 6px;
+      margin-left: 4px; background: rgba(127, 29, 29, 0.88); color: #fecaca; border: none; border-radius: 6px;
       padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
     }
 
@@ -196,9 +198,14 @@
     .btn-like { background: rgba(239, 68, 68, 0.92); color: #fff; }
 
     .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .controls-single { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
     input[type="text"].field {
       width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
       background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem;
+    }
+    .game-tip {
+      font-size: 0.78rem; color: #c4b5fd; background: rgba(124, 58, 237, 0.14);
+      border: 1px solid rgba(124, 58, 237, 0.35); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px;
     }
     .status-bar { font-size: 0.78rem; color: var(--muted); text-align: center; padding: 4px; word-break: break-word; }
   </style>
@@ -216,14 +223,17 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;">
-        SFU LiveKit + Regalos Virtuales + Postgres (v1.8.0).
+        Cámara o Juego en Pantalla + SFU LiveKit + Regalos (v1.8.1).
       </p>
       <div class="wallet-bar">
         <span>Saldo: <strong id="idleCoinsText" style="color:#fbbf24;">500</strong> 🪙 • Ganadas: <strong id="idleEarnedText" style="color:#4ade80;">0</strong> 💎</span>
         <button id="btnTopupCoins" class="btn-topup" type="button">+500 🪙 Prueba</button>
       </div>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
-      <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
+      <div class="start-grid">
+        <button id="btnOpenPreview" class="btn btn-primary" type="button">📹 Live Cámara</button>
+        <button id="btnOpenScreenPreview" class="btn btn-game" type="button">🎮 Live Juego</button>
+      </div>
       <div id="roomsContainer" class="room-list">
         <div class="room-meta">Buscando salas en vivo...</div>
       </div>
@@ -261,8 +271,11 @@
       </div>
 
       <div id="previewForm" style="margin-top:12px;">
+        <div id="gameTipBox" class="game-tip hidden">
+          Modo Juego activo: tras tocar <strong>Transmitir ahora</strong>, abre tu juego en este celular y StarVibe seguirá transmitiendo tu pantalla y voz en segundo plano.
+        </div>
         <input id="inputTitle" class="field" type="text" maxlength="60" placeholder="Título de tu transmisión en vivo..." />
-        <div class="controls-row">
+        <div id="previewMediaRow" class="controls-row">
           <button id="btnSwitchCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnToggleMic" class="btn btn-secondary" type="button">Mic: Activo</button>
         </div>
@@ -285,7 +298,7 @@
     <section id="viewEnded" class="panel hidden">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión finalizada</h2>
       <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Cámara, micrófono y sala cerrados correctamente.
+        Cámara, pantalla, micrófono y sala cerrados correctamente.
       </p>
       <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
     </section>
@@ -340,15 +353,20 @@
     }
 
     class StarVibeMediaAdapter {
-      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onStatus }) {
+      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onStatus, onScreenEnded }) {
         this.videoEl = videoEl;
         this.audioBinEl = audioBinEl;
         this.sendSignal = sendSignal;
         this.onRemoteStream = onRemoteStream;
         this.onStatus = onStatus || (() => {});
+        this.onScreenEnded = onScreenEnded || (() => {});
         this.localStream = null;
+        this.extraStreams = [];
+        this.audioContext = null;
         this.facingMode = 'user';
         this.micEnabled = true;
+        this.isScreenMode = false;
+        this.micTrackRef = null;
         this.roomId = null;
         this.sfuActive = false;
         this.lkRoom = null;
@@ -369,6 +387,9 @@
 
       async startPreview() {
         this.releaseMedia();
+        this.isScreenMode = false;
+        this.videoEl.classList.remove('contain-screen');
+
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
         }
@@ -389,7 +410,94 @@
         } catch (_) {
           this.localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
         }
-        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        const audioTrack = this.localStream.getAudioTracks()[0] || null;
+        this.micTrackRef = audioTrack;
+        if (audioTrack) audioTrack.enabled = this.micEnabled;
+
+        this.videoEl.muted = true;
+        this.videoEl.playsInline = true;
+        this.videoEl.srcObject = this.localStream;
+        await this.videoEl.play().catch(() => {});
+        return this.localStream;
+      }
+
+      async startScreenShare() {
+        this.releaseMedia();
+        this.isScreenMode = true;
+        this.videoEl.classList.add('contain-screen');
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+          this.isScreenMode = false;
+          this.videoEl.classList.remove('contain-screen');
+          throw new Error('Este dispositivo o WebView no permite captura de pantalla (getDisplayMedia).');
+        }
+
+        let displayStream;
+        try {
+          displayStream = await navigator.mediaDevices.getDisplayMedia({
+            video: {
+              width: { ideal: 720, max: 1280 },
+              height: { ideal: 1280, max: 1280 },
+              frameRate: { ideal: 24, max: 30 }
+            },
+            audio: true
+          });
+        } catch (err) {
+          this.isScreenMode = false;
+          this.videoEl.classList.remove('contain-screen');
+          throw err;
+        }
+        this.extraStreams.push(displayStream);
+
+        let micStream = null;
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          });
+          this.extraStreams.push(micStream);
+        } catch (_) {}
+
+        const screenVideoTrack = displayStream.getVideoTracks()[0];
+        if (!screenVideoTrack) {
+          this.releaseMedia();
+          throw new Error('No se obtuvo pista de video de la pantalla.');
+        }
+
+        screenVideoTrack.onended = () => {
+          this.onScreenEnded();
+        };
+
+        const tracks = [screenVideoTrack];
+        const sysAudioTracks = displayStream.getAudioTracks();
+        const micAudioTrack = micStream ? micStream.getAudioTracks()[0] : null;
+        this.micTrackRef = micAudioTrack || null;
+        if (micAudioTrack) micAudioTrack.enabled = this.micEnabled;
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx && sysAudioTracks.length > 0 && micAudioTrack) {
+          try {
+            this.audioContext = new AudioCtx();
+            const dest = this.audioContext.createMediaStreamDestination();
+            const sysSrc = this.audioContext.createMediaStreamSource(new MediaStream(sysAudioTracks));
+            const micSrc = this.audioContext.createMediaStreamSource(new MediaStream([micAudioTrack]));
+            sysSrc.connect(dest);
+            micSrc.connect(dest);
+            tracks.push(...dest.stream.getAudioTracks());
+          } catch (_) {
+            tracks.push(micAudioTrack);
+          }
+        } else if (micAudioTrack) {
+          tracks.push(micAudioTrack);
+        } else if (sysAudioTracks.length > 0) {
+          tracks.push(sysAudioTracks[0]);
+        }
+
+        this.localStream = new MediaStream(tracks);
         this.videoEl.muted = true;
         this.videoEl.playsInline = true;
         this.videoEl.srcObject = this.localStream;
@@ -416,14 +524,17 @@
         if (videoTrack) {
           await room.localParticipant.publishTrack(videoTrack, {
             simulcast: true,
-            videoEncoding: { maxBitrate: 850000, maxFramerate: 24 }
+            videoEncoding: {
+              maxBitrate: this.isScreenMode ? 950000 : 850000,
+              maxFramerate: 24
+            }
           });
         }
         if (audioTrack) {
-          audioTrack.enabled = this.micEnabled;
+          audioTrack.enabled = this.micEnabled || (this.isScreenMode && Boolean(this.audioContext));
           await room.localParticipant.publishTrack(audioTrack);
         }
-        this.onStatus('Transmitiendo por SFU LiveKit.');
+        this.onStatus(this.isScreenMode ? 'Transmitiendo juego/pantalla por SFU LiveKit.' : 'Transmitiendo cámara por SFU LiveKit.');
         return true;
       }
 
@@ -462,6 +573,7 @@
       }
 
       async switchCamera() {
+        if (this.isScreenMode) return 'screen';
         this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
         const oldVideoTrack = this.localStream ? this.localStream.getVideoTracks()[0] : null;
         await this.startPreview();
@@ -507,7 +619,9 @@
 
       toggleMic() {
         this.micEnabled = !this.micEnabled;
-        if (this.localStream) {
+        if (this.micTrackRef) {
+          this.micTrackRef.enabled = this.micEnabled;
+        } else if (this.localStream) {
           this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
         }
         return this.micEnabled;
@@ -629,13 +743,25 @@
       }
 
       releaseMedia() {
+        if (this.audioContext) {
+          try { this.audioContext.close(); } catch (_) {}
+          this.audioContext = null;
+        }
         if (this.localStream) {
           this.localStream.getTracks().forEach((track) => {
             try { track.stop(); } catch (_) {}
           });
           this.localStream = null;
         }
+        this.extraStreams.forEach((s) => {
+          s.getTracks().forEach((t) => {
+            try { t.stop(); } catch (_) {}
+          });
+        });
+        this.extraStreams = [];
+        this.micTrackRef = null;
         this.videoEl.srcObject = null;
+        this.videoEl.classList.remove('contain-screen');
       }
 
       destroy() {
@@ -649,6 +775,7 @@
           this.viewerPc = null;
         }
         this.releaseMedia();
+        this.isScreenMode = false;
         this.roomId = null;
       }
     }
@@ -663,8 +790,12 @@
     const viewStage = document.getElementById('viewStage');
     const viewEnded = document.getElementById('viewEnded');
     const previewForm = document.getElementById('previewForm');
+    const gameTipBox = document.getElementById('gameTipBox');
+    const previewMediaRow = document.getElementById('previewMediaRow');
+    const btnSwitchCam = document.getElementById('btnSwitchCam');
     const liveControls = document.getElementById('liveControls');
     const hostMediaControls = document.getElementById('hostMediaControls');
+    const btnLiveCam = document.getElementById('btnLiveCam');
     const chatOverlay = document.getElementById('chatOverlay');
     const chatFeed = document.getElementById('chatFeed');
     const giftDrawer = document.getElementById('giftDrawer');
@@ -743,7 +874,12 @@
       audioBinEl,
       sendSignal: wsSend,
       onRemoteStream: () => setLog('En vivo.'),
-      onStatus: setLog
+      onStatus: setLog,
+      onScreenEnded: () => {
+        if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.PREVIEW) {
+          endSession(true, 'Se detuvo la captura de pantalla desde el sistema.');
+        }
+      }
     });
 
     function getNickname() {
@@ -774,12 +910,21 @@
       document.getElementById('btnLiveMic').textContent = label;
     }
 
+    function syncCaptureModeUI() {
+      const screenMode = Boolean(media.isScreenMode);
+      gameTipBox.classList.toggle('hidden', !screenMode);
+      btnSwitchCam.classList.toggle('hidden', screenMode);
+      btnLiveCam.classList.toggle('hidden', screenMode);
+      previewMediaRow.className = screenMode ? 'controls-single' : 'controls-row';
+      hostMediaControls.className = screenMode ? 'controls-single' : 'controls-row';
+    }
+
     function updateRoomBadge() {
       if (currentState === LIVE_STATES.PREVIEW) {
-        liveTag.textContent = 'VISTA PREVIA';
+        liveTag.textContent = media.isScreenMode ? 'PREVIA JUEGO' : 'VISTA PREVIA';
         roomTag.textContent = 'Listo para emitir';
       } else if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
-        liveTag.textContent = 'EN VIVO';
+        liveTag.textContent = media.isScreenMode && currentState === LIVE_STATES.LIVE_HOST ? 'JUEGO EN VIVO' : 'EN VIVO';
         roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount} • 🪙 ${roomGiftCoins}`;
       } else if (currentState === LIVE_STATES.RECONNECTING) {
         liveTag.textContent = 'RECONECTANDO';
@@ -888,6 +1033,7 @@
       btnToggleGifts.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
       giftDrawer.classList.add('hidden');
 
+      syncCaptureModeUI();
       updateRoomBadge();
     }
 
@@ -896,7 +1042,7 @@
       if (!rooms || !rooms.length) {
         const empty = document.createElement('div');
         empty.className = 'room-meta';
-        empty.textContent = 'No hay transmisiones activas ahora. Toca "Iniciar Live" desde otro celular.';
+        empty.textContent = 'No hay transmisiones activas ahora. Toca "Live Cámara" o "Live Juego".';
         roomsContainer.appendChild(empty);
         return;
       }
@@ -959,7 +1105,7 @@
       likesCount = 0;
       roomGiftCoins = 0;
       document.getElementById('endedSummary').textContent =
-        summaryText || 'Cámara, micrófono y sala cerrados correctamente.';
+        summaryText || 'Cámara, pantalla, micrófono y sala cerrados correctamente.';
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
       if (!showSummary) {
         wsSend({ type: 'get-rooms' });
@@ -1043,7 +1189,9 @@
           likesCount = 0;
           roomGiftCoins = 0;
           setState(LIVE_STATES.LIVE_HOST);
-          appendChatSystem('Sala en vivo iniciada. El chat y los regalos están activos.');
+          appendChatSystem(media.isScreenMode
+            ? 'Live de juego/pantalla iniciado. Ya puedes abrir tu juego en este celular.'
+            : 'Sala en vivo iniciada. El chat y los regalos están activos.');
           setLog(`Transmitiendo: ${msg.title}`);
 
           if (msg.sfuEnabled || serverSfuEnabled) {
@@ -1149,8 +1297,11 @@
       setLog('Abriendo cámara y micrófono...');
       try {
         await media.startPreview();
+        if (!document.getElementById('inputTitle').value.trim()) {
+          document.getElementById('inputTitle').placeholder = 'Título de tu transmisión en vivo...';
+        }
         setState(LIVE_STATES.PREVIEW);
-        setLog('Vista previa lista.');
+        setLog('Vista previa de cámara lista.');
       } catch (err) {
         media.destroy();
         setState(LIVE_STATES.IDLE);
@@ -1158,10 +1309,26 @@
       }
     });
 
+    document.getElementById('btnOpenScreenPreview').addEventListener('click', async () => {
+      setLog('Solicitando permiso de captura de pantalla para juego...');
+      try {
+        await media.startScreenShare();
+        document.getElementById('inputTitle').placeholder = 'Ej: Jugando en vivo desde el celular...';
+        setState(LIVE_STATES.PREVIEW);
+        setLog('Pantalla capturada. Pon un título y toca Transmitir ahora.');
+      } catch (err) {
+        media.destroy();
+        setState(LIVE_STATES.IDLE);
+        setLog(`No se inició captura de pantalla: ${err.message || err}`);
+      }
+    });
+
     async function handleSwitchCam() {
       try {
         const mode = await media.switchCamera();
-        setLog(`Cámara ${mode === 'user' ? 'frontal' : 'trasera'}.`);
+        if (mode !== 'screen') {
+          setLog(`Cámara ${mode === 'user' ? 'frontal' : 'trasera'}.`);
+        }
       } catch (err) {
         setLog(`Aviso al cambiar cámara: ${err.message || err}`);
       }
@@ -1179,10 +1346,12 @@
     document.getElementById('btnLiveMic').addEventListener('click', handleToggleMic);
 
     document.getElementById('btnGoLive').addEventListener('click', async () => {
-      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
+      const defaultTitle = media.isScreenMode ? 'Jugando en vivo en StarVibe' : 'Live en StarVibe';
+      const title = document.getElementById('inputTitle').value.trim() || defaultTitle;
       if (!media.localStream) {
         try {
-          await media.startPreview();
+          if (media.isScreenMode) await media.startScreenShare();
+          else await media.startPreview();
         } catch (err) {
           setLog(`No se pudo iniciar: ${err.message || err}`);
           return;
