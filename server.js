@@ -3,7 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { AccessToken, IngressClient, IngressInput } from 'livekit-server-sdk';
+import { AccessToken } from 'livekit-server-sdk';
 import { PostgresRepository, sanitizeId } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
@@ -19,18 +19,6 @@ const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
 const sfuEnabled = Boolean(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
 
-function toLivekitHttpUrl(wsUrl) {
-  if (!wsUrl) return '';
-  if (wsUrl.startsWith('wss://')) return 'https://' + wsUrl.slice(6);
-  if (wsUrl.startsWith('ws://')) return 'http://' + wsUrl.slice(5);
-  return wsUrl;
-}
-
-const LIVEKIT_HTTP_URL = toLivekitHttpUrl(LIVEKIT_URL);
-const ingressClient = sfuEnabled
-  ? new IngressClient(LIVEKIT_HTTP_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
-  : null;
-
 const GIFT_CATALOG = Object.freeze([
   { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
   { id: 'fire', name: 'Fuego', icon: '🔥', cost: 50 },
@@ -40,6 +28,7 @@ const GIFT_CATALOG = Object.freeze([
 const GIFT_MAP = new Map(GIFT_CATALOG.map((g) => [g.id, g]));
 
 const repo = new PostgresRepository();
+const store = new RoomStore(repo);
 
 function sendJson(ws, payload) {
   if (ws && ws.readyState === ws.OPEN) {
@@ -63,9 +52,6 @@ function broadcastRoomList() {
 async function handleStoreEvents(events) {
   for (const ev of events) {
     if (ev.type === 'room-ended') {
-      if (ev.ingressId && ingressClient) {
-        ingressClient.deleteIngress(ev.ingressId).catch(() => {});
-      }
       ev.viewers.forEach((viewerWs) => {
         sendJson(viewerWs, { type: 'room-ended', roomId: ev.roomId });
       });
@@ -83,8 +69,6 @@ async function handleStoreEvents(events) {
     }
   }
 }
-
-const store = new RoomStore(repo, handleStoreEvents);
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
@@ -116,10 +100,9 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.9.1',
+    version: '1.9.2',
     dbConnected: repo.enabled,
     sfuEnabled,
-    rtmpIngressEnabled: Boolean(ingressClient),
     giftsEnabled: true,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
@@ -165,7 +148,7 @@ app.post('/api/livekit/token', async (req, res) => {
     at.addGrant({
       room: roomId,
       roomJoin: true,
-      canPublish: isHost && room.streamMode !== 'rtmp',
+      canPublish: isHost,
       canSubscribe: true,
       canPublishData: true,
       roomAdmin: isHost
@@ -176,63 +159,11 @@ app.post('/api/livekit/token', async (req, res) => {
       sfuEnabled: true,
       wsUrl: LIVEKIT_URL,
       token,
-      role: isHost ? 'host' : 'viewer',
-      streamMode: room.streamMode
+      role: isHost ? 'host' : 'viewer'
     });
   } catch (err) {
     console.error('Error generando token LiveKit:', err);
     return res.status(500).json({ error: 'No se pudo generar token SFU' });
-  }
-});
-
-app.post('/api/livekit/rtmp-ingress', async (req, res) => {
-  if (!ingressClient) {
-    return res.status(400).json({ error: 'LiveKit RTMP Ingress no configurado en el servidor.' });
-  }
-
-  const roomId = sanitizeId(req.body?.roomId);
-  const userId = sanitizeId(req.body?.userId);
-  if (!roomId || !userId) {
-    return res.status(400).json({ error: 'roomId y userId requeridos' });
-  }
-
-  const room = store.getRoom(roomId);
-  if (!room || room.hostId !== userId) {
-    return res.status(403).json({ error: 'Solo el anfitrión de la sala puede crear RTMP Ingress.' });
-  }
-
-  if (room.ingressId && room.rtmpUrl && room.streamKey) {
-    return res.status(200).json({
-      ok: true,
-      ingressId: room.ingressId,
-      rtmpUrl: room.rtmpUrl,
-      streamKey: room.streamKey
-    });
-  }
-
-  try {
-    const ingress = await ingressClient.createIngress(IngressInput.RTMP_INPUT, {
-      name: `starvibe_${roomId}`,
-      roomName: roomId,
-      participantIdentity: `rtmp_${userId}`,
-      participantName: `${room.hostName} (Juego)`
-    });
-
-    room.ingressId = ingress.ingressId || null;
-    room.rtmpUrl = ingress.url || '';
-    room.streamKey = ingress.streamKey || '';
-
-    return res.status(200).json({
-      ok: true,
-      ingressId: room.ingressId,
-      rtmpUrl: room.rtmpUrl,
-      streamKey: room.streamKey
-    });
-  } catch (err) {
-    console.error('Error creando RTMP Ingress en LiveKit:', err);
-    return res.status(500).json({
-      error: `LiveKit Ingress error: ${err?.message || 'Verifica que Ingress esté habilitado en LiveKit Cloud'}`
-    });
   }
 });
 
@@ -253,7 +184,6 @@ wss.on('connection', (ws) => {
     clientId: ws.clientId,
     displayName: ws.displayName,
     sfuEnabled,
-    rtmpIngressEnabled: Boolean(ingressClient),
     giftCatalog: GIFT_CATALOG
   });
   sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
@@ -278,8 +208,6 @@ wss.on('connection', (ws) => {
         role: (existing && existing.role) || 'viewer'
       });
 
-      const activeHostRoom = store.reclaimHostRoom(msg.activeRoomId, ws);
-
       sendJson(ws, {
         type: 'identity-ready',
         userId: ws.clientId,
@@ -287,21 +215,7 @@ wss.on('connection', (ws) => {
         coinsBalance: wallet.coins_balance,
         earnedCoins: wallet.earned_coins,
         sfuEnabled,
-        rtmpIngressEnabled: Boolean(ingressClient),
-        giftCatalog: GIFT_CATALOG,
-        reclaimedRoom: activeHostRoom
-          ? {
-              roomId: activeHostRoom.roomId,
-              title: activeHostRoom.title,
-              hostName: activeHostRoom.hostName,
-              streamMode: activeHostRoom.streamMode,
-              rtmpUrl: activeHostRoom.rtmpUrl || '',
-              streamKey: activeHostRoom.streamKey || '',
-              viewersCount: activeHostRoom.viewers.size,
-              likesCount: activeHostRoom.likesCount,
-              giftCoins: activeHostRoom.totalGiftCoins
-            }
-          : null
+        giftCatalog: GIFT_CATALOG
       });
       return;
     }
@@ -330,19 +244,17 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
       const room = await store.createRoom({
         hostWs: ws,
         title: msg.title,
-        hostName: msg.hostName,
-        streamMode: msg.streamMode
+        hostName: msg.hostName
       });
       sendJson(ws, {
         type: 'room-created',
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
-        streamMode: room.streamMode,
         giftCoins: 0,
         sfuEnabled
       });
@@ -351,7 +263,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
       const res = await store.joinRoom(msg.roomId, ws, msg.viewerName);
       if (!res.ok) {
         sendJson(ws, {
@@ -367,7 +279,6 @@ wss.on('connection', (ws) => {
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
-        streamMode: room.streamMode,
         viewersCount,
         likesCount: room.likesCount,
         giftCoins: room.totalGiftCoins,
@@ -565,17 +476,17 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'leave-room' || msg.type === 'end-room') {
-      await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: true }));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
     }
   });
 
   ws.on('close', async () => {
-    await handleStoreEvents(await store.removeClientFromRoom(ws, { explicitEnd: false }));
+    await handleStoreEvents(await store.removeClientFromRoom(ws));
   });
 });
 
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server v1.9.1 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
+  console.log(`StarVibe Live Server v1.9.2 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });

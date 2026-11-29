@@ -1,8 +1,8 @@
 {
   "name": "starvibe-live",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "type": "module",
-  "description": "StarVibe - v1.9.1 Persistencia de sala RTMP en segundo plano + LiveKit + Regalos + Postgres",
+  "description": "StarVibe - v1.9.2 Interfaz limpia en vivo sin claves RTMP + LiveKit + Regalos + Postgres",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

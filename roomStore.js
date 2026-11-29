@@ -3,9 +3,8 @@ export function sanitizeText(str, maxLen = 140) {
 }
 
 export class RoomStore {
-  constructor(repo = null, onAsyncEvents = null) {
+  constructor(repo = null) {
     this.repo = repo;
-    this.onAsyncEvents = onAsyncEvents;
     this.rooms = new Map();
   }
 
@@ -17,22 +16,11 @@ export class RoomStore {
     return roomId ? this.rooms.get(roomId) || null : null;
   }
 
-  findActiveRtmpRoomByHost(hostUserId) {
-    if (!hostUserId) return null;
-    for (const room of this.rooms.values()) {
-      if (room.hostId === hostUserId && room.streamMode === 'rtmp') {
-        return room;
-      }
-    }
-    return null;
-  }
-
   listPublicRooms() {
     return Array.from(this.rooms.values()).map((r) => ({
       roomId: r.roomId,
       title: r.title,
       hostName: r.hostName,
-      streamMode: r.streamMode || 'camera',
       viewersCount: r.viewers.size,
       likesCount: r.likesCount,
       giftCoins: r.totalGiftCoins,
@@ -40,7 +28,7 @@ export class RoomStore {
     }));
   }
 
-  async createRoom({ hostWs, title, hostName, streamMode = 'camera' }) {
+  async createRoom({ hostWs, title, hostName }) {
     const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanTitle = sanitizeText(title, 60) || 'Live en StarVibe';
     const cleanHost = sanitizeText(hostName, 24) || hostWs.displayName;
@@ -52,11 +40,6 @@ export class RoomStore {
       hostId: hostWs.clientId,
       hostName: cleanHost,
       hostWs,
-      streamMode: streamMode === 'rtmp' ? 'rtmp' : 'camera',
-      ingressId: null,
-      rtmpUrl: null,
-      streamKey: null,
-      graceTimer: null,
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
@@ -84,26 +67,9 @@ export class RoomStore {
     return room;
   }
 
-  reclaimHostRoom(roomId, hostWs) {
-    const room = this.getRoom(roomId) || this.findActiveRtmpRoomByHost(hostWs.clientId);
-    if (!room || room.hostId !== hostWs.clientId) return null;
-    if (room.graceTimer) {
-      clearTimeout(room.graceTimer);
-      room.graceTimer = null;
-    }
-    room.hostWs = hostWs;
-    hostWs.hostingRoomId = room.roomId;
-    return room;
-  }
-
   async joinRoom(roomId, viewerWs, viewerName) {
     const room = this.getRoom(roomId);
-    const hostAvailable =
-      room &&
-      ((room.hostWs && room.hostWs.readyState === room.hostWs.OPEN) ||
-        (room.streamMode === 'rtmp' && Boolean(room.graceTimer)));
-
-    if (!hostAvailable) {
+    if (!room || !room.hostWs || room.hostWs.readyState !== room.hostWs.OPEN) {
       return { ok: false, reason: 'not-found' };
     }
 
@@ -176,63 +142,35 @@ export class RoomStore {
     return room.totalGiftCoins;
   }
 
-  async _finalizeRoomClose(hostingRoomId) {
-    if (!this.rooms.has(hostingRoomId)) return [];
-    const room = this.rooms.get(hostingRoomId);
-    if (room.graceTimer) {
-      clearTimeout(room.graceTimer);
-      room.graceTimer = null;
-    }
-    const affectedViewers = Array.from(room.viewers.values());
-    affectedViewers.forEach((v) => {
-      v.joinedRoomId = null;
-    });
-    this.rooms.delete(hostingRoomId);
-
-    if (this.repo) {
-      await this.repo.endRoomRecord({
-        roomId: hostingRoomId,
-        peakViewers: room.peakViewers,
-        totalLikes: room.likesCount,
-        totalGiftCoins: room.totalGiftCoins
-      });
-    }
-
-    return [
-      {
-        type: 'room-ended',
-        roomId: hostingRoomId,
-        ingressId: room.ingressId || null,
-        viewers: affectedViewers
-      },
-      { type: 'rooms-changed' }
-    ];
-  }
-
-  async removeClientFromRoom(ws, { explicitEnd = false } = {}) {
+  async removeClientFromRoom(ws) {
     const events = [];
     const hostingRoomId = ws.hostingRoomId;
     const joinedRoomId = ws.joinedRoomId;
 
     if (hostingRoomId && this.rooms.has(hostingRoomId)) {
       const room = this.rooms.get(hostingRoomId);
+      const affectedViewers = Array.from(room.viewers.values());
+      affectedViewers.forEach((v) => {
+        v.joinedRoomId = null;
+      });
+      this.rooms.delete(hostingRoomId);
       ws.hostingRoomId = null;
 
-      // En modo juego RTMP, si no se presionó Finalizar explícitamente, dar 15 min de gracia
-      // para que el anfitrión copie URL/Key en PRISM y abra su juego sin perder la sala.
-      if (room.streamMode === 'rtmp' && !explicitEnd) {
-        room.hostWs = null;
-        if (room.graceTimer) clearTimeout(room.graceTimer);
-        room.graceTimer = setTimeout(async () => {
-          const delayedEvents = await this._finalizeRoomClose(hostingRoomId);
-          if (this.onAsyncEvents && delayedEvents.length > 0) {
-            await this.onAsyncEvents(delayedEvents);
-          }
-        }, 15 * 60 * 1000);
-      } else {
-        const closedEvents = await this._finalizeRoomClose(hostingRoomId);
-        events.push(...closedEvents);
+      if (this.repo) {
+        await this.repo.endRoomRecord({
+          roomId: hostingRoomId,
+          peakViewers: room.peakViewers,
+          totalLikes: room.likesCount,
+          totalGiftCoins: room.totalGiftCoins
+        });
       }
+
+      events.push({
+        type: 'room-ended',
+        roomId: hostingRoomId,
+        viewers: affectedViewers
+      });
+      events.push({ type: 'rooms-changed' });
     }
 
     if (joinedRoomId && this.rooms.has(joinedRoomId)) {
