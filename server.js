@@ -19,6 +19,14 @@ const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
 const sfuEnabled = Boolean(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
 
+const GIFT_CATALOG = Object.freeze([
+  { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
+  { id: 'fire', name: 'Fuego', icon: '🔥', cost: 50 },
+  { id: 'crown', name: 'Corona', icon: '👑', cost: 150 },
+  { id: 'rocket', name: 'Cohete StarVibe', icon: '🚀', cost: 500 }
+]);
+const GIFT_MAP = new Map(GIFT_CATALOG.map((g) => [g.id, g]));
+
 const repo = new PostgresRepository();
 const store = new RoomStore(repo);
 
@@ -52,9 +60,10 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.7.0',
+    version: '1.8.0',
     dbConnected: repo.enabled,
     sfuEnabled,
+    giftsEnabled: true,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
@@ -168,12 +177,14 @@ wss.on('connection', (ws) => {
   ws.clientId = fallbackId;
   ws.displayName = `Usuario_${fallbackId.slice(-4)}`;
   ws.lastChatAt = 0;
+  ws.lastGiftAt = 0;
 
   sendJson(ws, {
     type: 'welcome',
     clientId: ws.clientId,
     displayName: ws.displayName,
-    sfuEnabled
+    sfuEnabled,
+    giftCatalog: GIFT_CATALOG
   });
   sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
 
@@ -191,7 +202,7 @@ wss.on('connection', (ws) => {
       const existing = await repo.getUserById(validId);
       const requestedName = sanitizeText(msg.displayName, 24);
       ws.displayName = requestedName || (existing && existing.display_name) || `Usuario_${validId.slice(-4)}`;
-      await repo.upsertUser({
+      const wallet = await repo.upsertUser({
         userId: ws.clientId,
         displayName: ws.displayName,
         role: (existing && existing.role) || 'viewer'
@@ -200,8 +211,24 @@ wss.on('connection', (ws) => {
         type: 'identity-ready',
         userId: ws.clientId,
         displayName: ws.displayName,
-        sfuEnabled
+        coinsBalance: wallet.coins_balance,
+        earnedCoins: wallet.earned_coins,
+        sfuEnabled,
+        giftCatalog: GIFT_CATALOG
       });
+      return;
+    }
+
+    if (msg.type === 'topup-test-coins') {
+      const updated = await repo.topupTestCoins(ws.clientId, 500);
+      if (updated) {
+        sendJson(ws, {
+          type: 'wallet-updated',
+          coinsBalance: updated.coins_balance,
+          earnedCoins: updated.earned_coins,
+          note: '+500 monedas de prueba acreditadas'
+        });
+      }
       return;
     }
 
@@ -227,6 +254,7 @@ wss.on('connection', (ws) => {
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
+        giftCoins: 0,
         sfuEnabled
       });
       broadcastRoomList();
@@ -252,6 +280,7 @@ wss.on('connection', (ws) => {
         hostName: room.hostName,
         viewersCount,
         likesCount: room.likesCount,
+        giftCoins: room.totalGiftCoins,
         sfuEnabled
       });
 
@@ -272,6 +301,58 @@ wss.on('connection', (ws) => {
         sendJson(v, { type: 'viewers-count', viewersCount });
       });
       broadcastRoomList();
+      return;
+    }
+
+    if (msg.type === 'send-gift') {
+      const room = store.getRoom(ws.joinedRoomId);
+      if (!room || ws === room.hostWs) return;
+
+      const now = Date.now();
+      if (now - ws.lastGiftAt < 400) return;
+      ws.lastGiftAt = now;
+
+      const gift = GIFT_MAP.get(String(msg.giftId || ''));
+      if (!gift) return;
+
+      const tx = await repo.sendGiftTransaction({
+        roomId: room.roomId,
+        senderUserId: ws.clientId,
+        recipientUserId: room.hostId,
+        gift
+      });
+
+      if (!tx.ok) {
+        sendJson(ws, {
+          type: 'gift-error',
+          reason: tx.reason,
+          coinsBalance: tx.coinsBalance
+        });
+        return;
+      }
+
+      const totalRoomGiftCoins = store.addGiftCoins(room, gift.cost);
+
+      sendJson(ws, {
+        type: 'wallet-updated',
+        coinsBalance: tx.senderCoinsBalance
+      });
+
+      sendJson(room.hostWs, {
+        type: 'wallet-updated',
+        earnedCoins: tx.hostEarnedCoins
+      });
+
+      broadcastToRoom(room, {
+        type: 'room-gift',
+        senderId: ws.clientId,
+        senderName: ws.displayName,
+        giftId: gift.id,
+        giftName: gift.name,
+        giftIcon: gift.icon,
+        giftCost: gift.cost,
+        totalRoomGiftCoins
+      });
       return;
     }
 
@@ -406,5 +487,5 @@ wss.on('connection', (ws) => {
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
+  console.log(`StarVibe Live Server v1.8.0 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });

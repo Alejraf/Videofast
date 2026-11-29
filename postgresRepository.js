@@ -17,6 +17,14 @@ export class PostgresRepository {
     this.connectionString = connectionString ? connectionString.trim() : '';
     this.pool = null;
     this.enabled = false;
+    this.memoryBalances = new Map();
+  }
+
+  _getMemWallet(userId) {
+    if (!this.memoryBalances.has(userId)) {
+      this.memoryBalances.set(userId, { coins_balance: 500, earned_coins: 0 });
+    }
+    return this.memoryBalances.get(userId);
   }
 
   async init() {
@@ -43,7 +51,7 @@ export class PostgresRepository {
       const sql = fs.readFileSync(schemaPath, 'utf8');
       await this.pool.query(sql);
       this.enabled = true;
-      console.log('StarVibe DB conectada y esquema verificado.');
+      console.log('StarVibe DB conectada y esquema v1.8.0 verificado.');
       return true;
     } catch (err) {
       this.enabled = false;
@@ -53,10 +61,14 @@ export class PostgresRepository {
   }
 
   async getUserById(userId) {
-    if (!this.enabled || !this.pool || !userId) return null;
+    if (!userId) return null;
+    if (!this.enabled || !this.pool) {
+      const w = this._getMemWallet(userId);
+      return { id: userId, display_name: null, role: 'viewer', status: 'active', ...w };
+    }
     try {
       const res = await this.pool.query(
-        `SELECT id, display_name, role, status FROM users WHERE id = $1 LIMIT 1`,
+        `SELECT id, display_name, role, status, coins_balance, earned_coins FROM users WHERE id = $1 LIMIT 1`,
         [userId]
       );
       return res.rowCount > 0 ? res.rows[0] : null;
@@ -67,19 +79,131 @@ export class PostgresRepository {
   }
 
   async upsertUser({ userId, displayName, role = 'viewer' }) {
-    if (!this.enabled || !this.pool || !userId) return;
+    if (!userId) return { coins_balance: 500, earned_coins: 0 };
+    if (!this.enabled || !this.pool) {
+      return this._getMemWallet(userId);
+    }
     try {
-      await this.pool.query(
-        `INSERT INTO users (id, display_name, role, status, updated_at)
-         VALUES ($1, $2, $3, 'active', NOW())
+      const res = await this.pool.query(
+        `INSERT INTO users (id, display_name, role, status, coins_balance, earned_coins, updated_at)
+         VALUES ($1, $2, $3, 'active', 500, 0, NOW())
          ON CONFLICT (id) DO UPDATE
          SET display_name = EXCLUDED.display_name,
              role = CASE WHEN users.role = 'admin' THEN users.role ELSE EXCLUDED.role END,
-             updated_at = NOW()`,
+             updated_at = NOW()
+         RETURNING coins_balance, earned_coins`,
         [userId, displayName, role]
       );
+      return res.rows[0] || { coins_balance: 500, earned_coins: 0 };
     } catch (err) {
       console.warn('upsertUser error:', err.message || err);
+      return { coins_balance: 500, earned_coins: 0 };
+    }
+  }
+
+  async topupTestCoins(userId, amount = 500) {
+    const safeAmount = Math.min(Math.max(Number(amount) || 500, 50), 2000);
+    if (!userId) return null;
+    if (!this.enabled || !this.pool) {
+      const w = this._getMemWallet(userId);
+      w.coins_balance += safeAmount;
+      return { ...w };
+    }
+    try {
+      const res = await this.pool.query(
+        `UPDATE users
+         SET coins_balance = coins_balance + $2,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING coins_balance, earned_coins`,
+        [userId, safeAmount]
+      );
+      return res.rows[0] || null;
+    } catch (err) {
+      console.warn('topupTestCoins error:', err.message || err);
+      return null;
+    }
+  }
+
+  async sendGiftTransaction({ roomId, senderUserId, recipientUserId, gift }) {
+    if (!senderUserId || !recipientUserId || !gift) {
+      return { ok: false, reason: 'invalid' };
+    }
+
+    if (!this.enabled || !this.pool) {
+      const senderW = this._getMemWallet(senderUserId);
+      const hostW = this._getMemWallet(recipientUserId);
+      if (senderW.coins_balance < gift.cost) {
+        return { ok: false, reason: 'insufficient-funds', coinsBalance: senderW.coins_balance };
+      }
+      senderW.coins_balance -= gift.cost;
+      hostW.earned_coins += gift.cost;
+      return {
+        ok: true,
+        senderCoinsBalance: senderW.coins_balance,
+        hostEarnedCoins: hostW.earned_coins
+      };
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const debitRes = await client.query(
+        `UPDATE users
+         SET coins_balance = coins_balance - $2,
+             updated_at = NOW()
+         WHERE id = $1 AND coins_balance >= $2
+         RETURNING coins_balance`,
+        [senderUserId, gift.cost]
+      );
+
+      if (debitRes.rowCount === 0) {
+        await client.query('ROLLBACK');
+        const balRes = await client.query(`SELECT coins_balance FROM users WHERE id = $1`, [senderUserId]);
+        return {
+          ok: false,
+          reason: 'insufficient-funds',
+          coinsBalance: balRes.rows[0]?.coins_balance ?? 0
+        };
+      }
+
+      const creditRes = await client.query(
+        `UPDATE users
+         SET earned_coins = earned_coins + $2,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING earned_coins`,
+        [recipientUserId, gift.cost]
+      );
+
+      if (roomId) {
+        await client.query(
+          `UPDATE live_rooms
+           SET total_gift_coins = total_gift_coins + $2
+           WHERE id = $1`,
+          [roomId, gift.cost]
+        );
+      }
+
+      await client.query(
+        `INSERT INTO gift_transactions (room_id, sender_user_id, recipient_user_id, gift_id, gift_name, coins_cost)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [roomId || null, senderUserId, recipientUserId, gift.id, gift.name, gift.cost]
+      );
+
+      await client.query('COMMIT');
+      return {
+        ok: true,
+        senderCoinsBalance: debitRes.rows[0].coins_balance,
+        hostEarnedCoins: creditRes.rows[0]?.earned_coins ?? 0
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.warn('sendGiftTransaction error:', err.message || err);
+      return { ok: false, reason: 'db-error' };
+    } finally {
+      client.release();
     }
   }
 
@@ -87,8 +211,8 @@ export class PostgresRepository {
     if (!this.enabled || !this.pool) return;
     try {
       await this.pool.query(
-        `INSERT INTO live_rooms (id, host_user_id, title, status, peak_viewers, total_likes, started_at)
-         VALUES ($1, $2, $3, 'live', 0, 0, NOW())
+        `INSERT INTO live_rooms (id, host_user_id, title, status, peak_viewers, total_likes, total_gift_coins, started_at)
+         VALUES ($1, $2, $3, 'live', 0, 0, 0, NOW())
          ON CONFLICT (id) DO NOTHING`,
         [roomId, hostUserId, title]
       );
@@ -112,7 +236,7 @@ export class PostgresRepository {
     }
   }
 
-  async endRoomRecord({ roomId, peakViewers, totalLikes }) {
+  async endRoomRecord({ roomId, peakViewers, totalLikes, totalGiftCoins = 0 }) {
     if (!this.enabled || !this.pool || !roomId) return;
     try {
       await this.pool.query(
@@ -120,9 +244,10 @@ export class PostgresRepository {
          SET status = 'ended',
              peak_viewers = GREATEST(peak_viewers, $2),
              total_likes = GREATEST(total_likes, $3),
+             total_gift_coins = GREATEST(total_gift_coins, $4),
              ended_at = NOW()
          WHERE id = $1`,
-        [roomId, peakViewers || 0, totalLikes || 0]
+        [roomId, peakViewers || 0, totalLikes || 0, totalGiftCoins || 0]
       );
     } catch (err) {
       console.warn('endRoomRecord error:', err.message || err);

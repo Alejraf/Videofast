@@ -23,6 +23,7 @@ export class RoomStore {
       hostName: r.hostName,
       viewersCount: r.viewers.size,
       likesCount: r.likesCount,
+      giftCoins: r.totalGiftCoins,
       createdAt: r.createdAt
     }));
   }
@@ -42,6 +43,7 @@ export class RoomStore {
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
+      totalGiftCoins: 0,
       peakViewers: 0,
       createdAt: Date.now()
     };
@@ -134,6 +136,12 @@ export class RoomStore {
     return room.likesCount;
   }
 
+  addGiftCoins(room, amount) {
+    if (!room) return 0;
+    room.totalGiftCoins += Number(amount) || 0;
+    return room.totalGiftCoins;
+  }
+
   async removeClientFromRoom(ws) {
     const events = [];
     const hostingRoomId = ws.hostingRoomId;
@@ -152,7 +160,8 @@ export class RoomStore {
         await this.repo.endRoomRecord({
           roomId: hostingRoomId,
           peakViewers: room.peakViewers,
-          totalLikes: room.likesCount
+          totalLikes: room.likesCount,
+          totalGiftCoins: room.totalGiftCoins
         });
       }
 

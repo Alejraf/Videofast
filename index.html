@@ -24,6 +24,12 @@
       padding: 12px 16px; border-bottom: 1px solid var(--border); background: #09090bee; position: sticky; top: 0; z-index: 20;
     }
     .brand { font-weight: 800; letter-spacing: 0.5px; color: var(--accent); font-size: 1.1rem; }
+    .header-right { display: flex; align-items: center; gap: 6px; }
+    .badge-coins {
+      font-size: 0.74rem; padding: 4px 9px; border-radius: 999px;
+      background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fbbf24; font-weight: 700;
+    }
     .badge-mode { font-size: 0.72rem; padding: 4px 8px; border-radius: 999px; background: #27272a; color: var(--muted); }
     main { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 12px; max-width: 540px; width: 100%; margin: 0 auto; }
     .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
@@ -36,6 +42,15 @@
     .btn-primary { background: var(--live); color: #fff; }
     .btn-secondary { background: #27272a; color: var(--text); }
     .btn-accent { background: var(--accent); color: #09090b; }
+    .wallet-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #09090b; border: 1px solid var(--border); border-radius: 12px;
+      padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem;
+    }
+    .btn-topup {
+      border: none; border-radius: 8px; padding: 6px 10px; background: rgba(245, 158, 11, 0.2);
+      color: #fbbf24; font-weight: 700; font-size: 0.76rem; cursor: pointer;
+    }
     .room-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
     .room-item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -59,7 +74,28 @@
       padding: 4px 10px; border-radius: 999px;
     }
     .pill-info {
-      background: #000000b5; color: #fff; font-size: 0.76rem; padding: 4px 10px; border-radius: 999px;
+      background: #000000b5; color: #fff; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px;
+    }
+
+    .gift-banner-layer {
+      position: absolute; top: 48px; left: 10px; right: 10px;
+      display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 7;
+    }
+    .gift-banner {
+      align-self: flex-start;
+      display: flex; align-items: center; gap: 8px;
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.92), rgba(239, 68, 68, 0.92));
+      color: #fff; padding: 7px 12px; border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.45);
+      animation: giftSlideIn 2.8s ease-out forwards;
+      font-size: 0.82rem; font-weight: 700;
+    }
+    .gift-banner-icon { font-size: 1.35rem; }
+    @keyframes giftSlideIn {
+      0% { transform: translateX(-30px) scale(0.85); opacity: 0; }
+      12% { transform: translateX(0) scale(1.04); opacity: 1; }
+      85% { transform: translateX(0) scale(1); opacity: 1; }
+      100% { transform: translateY(-14px); opacity: 0; }
     }
 
     .hearts-layer {
@@ -82,7 +118,7 @@
       pointer-events: none;
     }
     .chat-feed {
-      max-height: 155px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+      max-height: 145px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
       padding-right: 4px; pointer-events: auto;
       mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
       -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
@@ -93,6 +129,12 @@
       word-break: break-word;
     }
     .chat-msg.system { color: #fbbf24; font-size: 0.76rem; }
+    .chat-msg.gift-log {
+      background: rgba(245, 158, 11, 0.24);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fef3c7;
+      font-weight: 600;
+    }
     .chat-author { font-weight: 700; color: var(--accent); margin-right: 5px; }
     .chat-author.host { color: #f87171; }
     .btn-mod {
@@ -104,17 +146,45 @@
       padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
     }
 
+    .gift-drawer {
+      pointer-events: auto;
+      background: rgba(9, 9, 11, 0.94);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 14px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .gift-drawer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 0.76rem; color: #fbbf24; font-weight: 700;
+    }
+    .gift-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    }
+    .gift-card {
+      background: #18181b; border: 1px solid #27272a; border-radius: 10px;
+      padding: 7px 4px; text-align: center; cursor: pointer; color: #fff;
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+    }
+    .gift-card:active { transform: scale(0.95); border-color: var(--accent); }
+    .gift-icon { font-size: 1.35rem; }
+    .gift-name { font-size: 0.7rem; font-weight: 700; }
+    .gift-cost { font-size: 0.68rem; color: #fbbf24; }
+
     .chat-input-bar {
-      display: flex; gap: 6px; align-items: center; pointer-events: auto;
+      display: flex; gap: 5px; align-items: center; pointer-events: auto;
     }
     .chat-input-bar input {
-      flex: 1; padding: 9px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18);
-      background: rgba(9, 9, 11, 0.85); color: #fff; font-size: 0.85rem; margin: 0;
+      flex: 1; min-width: 0; padding: 9px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(9, 9, 11, 0.85); color: #fff; font-size: 0.84rem; margin: 0;
     }
-    .btn-send, .btn-like {
-      border: none; border-radius: 999px; padding: 9px 13px; font-weight: 700; font-size: 0.84rem; cursor: pointer;
+    .btn-send, .btn-gift-toggle, .btn-like {
+      border: none; border-radius: 999px; padding: 9px 11px; font-weight: 700; font-size: 0.82rem; cursor: pointer; flex-shrink: 0;
     }
     .btn-send { background: var(--accent); color: #09090b; }
+    .btn-gift-toggle { background: #f59e0b; color: #09090b; }
     .btn-like { background: rgba(239, 68, 68, 0.92); color: #fff; }
 
     .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -128,15 +198,22 @@
 <body>
   <header>
     <div class="brand">★ STARVIBE LIVE</div>
-    <span id="stateBadge" class="badge-mode">IDLE</span>
+    <div class="header-right">
+      <span id="coinsBadge" class="badge-coins">🪙 500</span>
+      <span id="stateBadge" class="badge-mode">IDLE</span>
+    </div>
   </header>
 
   <main>
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
-      <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
-        SFU LiveKit escalable + Identidad persistente + Postgres (v1.7.0).
+      <p style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;">
+        SFU LiveKit + Regalos Virtuales + Postgres (v1.8.0).
       </p>
+      <div class="wallet-bar">
+        <span>Saldo: <strong id="idleCoinsText" style="color:#fbbf24;">500</strong> 🪙 • Ganadas: <strong id="idleEarnedText" style="color:#4ade80;">0</strong> 💎</span>
+        <button id="btnTopupCoins" class="btn-topup" type="button">+500 🪙 Prueba</button>
+      </div>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
       <div id="roomsContainer" class="room-list">
@@ -148,17 +225,28 @@
       <div class="video-box">
         <video id="videoStage" autoplay playsinline></video>
         <div id="remoteAudioBin" class="hidden"></div>
+        <div id="giftBannerLayer" class="gift-banner-layer"></div>
         <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
           <span id="liveTag" class="pill-live">VISTA PREVIA</span>
-          <span id="roomTag" class="pill-info">0 viendo • ❤️ 0</span>
+          <span id="roomTag" class="pill-info">0 viendo • ❤️ 0 • 🪙 0</span>
         </div>
 
         <div id="chatOverlay" class="chat-overlay hidden">
           <div id="chatFeed" class="chat-feed"></div>
+
+          <div id="giftDrawer" class="gift-drawer hidden">
+            <div class="gift-drawer-head">
+              <span>Enviar regalo al anfitrión</span>
+              <span id="drawerCoinsLabel">Saldo: 500 🪙</span>
+            </div>
+            <div id="giftGrid" class="gift-grid"></div>
+          </div>
+
           <form id="chatForm" class="chat-input-bar">
             <input id="chatInput" type="text" maxlength="140" placeholder="Escribe en el chat en vivo..." autocomplete="off" />
             <button class="btn-send" type="submit">Enviar</button>
+            <button id="btnToggleGifts" class="btn-gift-toggle" type="button" title="Regalos">🎁</button>
             <button id="btnLike" class="btn-like" type="button">❤️</button>
           </form>
         </div>
@@ -206,6 +294,13 @@
       RECONNECTING: 'RECONNECTING',
       ENDED: 'ENDED'
     });
+
+    const DEFAULT_GIFTS = [
+      { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
+      { id: 'fire', name: 'Fuego', icon: '🔥', cost: 50 },
+      { id: 'crown', name: 'Corona', icon: '👑', cost: 150 },
+      { id: 'rocket', name: 'Cohete', icon: '🚀', cost: 500 }
+    ];
 
     function getOrCreatePersistentUserId() {
       const storageKey = 'starvibe_user_id_v1';
@@ -551,6 +646,10 @@
     }
 
     const stateBadge = document.getElementById('stateBadge');
+    const coinsBadge = document.getElementById('coinsBadge');
+    const idleCoinsText = document.getElementById('idleCoinsText');
+    const idleEarnedText = document.getElementById('idleEarnedText');
+    const drawerCoinsLabel = document.getElementById('drawerCoinsLabel');
     const statusLog = document.getElementById('statusLog');
     const viewIdle = document.getElementById('viewIdle');
     const viewStage = document.getElementById('viewStage');
@@ -560,7 +659,11 @@
     const hostMediaControls = document.getElementById('hostMediaControls');
     const chatOverlay = document.getElementById('chatOverlay');
     const chatFeed = document.getElementById('chatFeed');
+    const giftDrawer = document.getElementById('giftDrawer');
+    const giftGrid = document.getElementById('giftGrid');
+    const giftBannerLayer = document.getElementById('giftBannerLayer');
     const heartsLayer = document.getElementById('heartsLayer');
+    const btnToggleGifts = document.getElementById('btnToggleGifts');
     const btnLike = document.getElementById('btnLike');
     const videoEl = document.getElementById('videoStage');
     const audioBinEl = document.getElementById('remoteAudioBin');
@@ -577,6 +680,10 @@
     let currentRoomId = null;
     let viewersCount = 0;
     let likesCount = 0;
+    let roomGiftCoins = 0;
+    let myCoinsBalance = 500;
+    let myEarnedCoins = 0;
+    let giftCatalog = DEFAULT_GIFTS;
     let myClientId = persistentUserId;
     let serverSfuEnabled = false;
     let ws = null;
@@ -590,6 +697,37 @@
 
     function setLog(msg) {
       statusLog.textContent = msg;
+    }
+
+    function updateWalletUI() {
+      coinsBadge.textContent = `🪙 ${myCoinsBalance}`;
+      idleCoinsText.textContent = String(myCoinsBalance);
+      idleEarnedText.textContent = String(myEarnedCoins);
+      drawerCoinsLabel.textContent = `Saldo: ${myCoinsBalance} 🪙`;
+    }
+
+    function renderGiftCatalog() {
+      giftGrid.innerHTML = '';
+      giftCatalog.forEach((gift) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gift-card';
+        btn.innerHTML = `
+          <span class="gift-icon">${gift.icon}</span>
+          <span class="gift-name">${gift.name}</span>
+          <span class="gift-cost">${gift.cost} 🪙</span>
+        `;
+        btn.addEventListener('click', () => {
+          if (currentState !== LIVE_STATES.LIVE_VIEWER) return;
+          if (myCoinsBalance < gift.cost) {
+            setLog('Saldo insuficiente. Vuelve al inicio para recargar monedas de prueba.');
+            return;
+          }
+          wsSend({ type: 'send-gift', giftId: gift.id });
+          giftDrawer.classList.add('hidden');
+        });
+        giftGrid.appendChild(btn);
+      });
     }
 
     const media = new StarVibeMediaAdapter({
@@ -634,11 +772,21 @@
         roomTag.textContent = 'Listo para emitir';
       } else if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
         liveTag.textContent = 'EN VIVO';
-        roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount}`;
+        roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount} • 🪙 ${roomGiftCoins}`;
       } else if (currentState === LIVE_STATES.RECONNECTING) {
         liveTag.textContent = 'RECONECTANDO';
         roomTag.textContent = 'Verificando red';
       }
+    }
+
+    function spawnGiftBanner({ senderName, giftIcon, giftName, giftCost }) {
+      const banner = document.createElement('div');
+      banner.className = 'gift-banner';
+      banner.innerHTML = `<span class="gift-banner-icon">${giftIcon}</span><span>${senderName} envió ${giftName} (+${giftCost} 🪙)</span>`;
+      giftBannerLayer.appendChild(banner);
+      setTimeout(() => {
+        if (banner.parentNode) banner.parentNode.removeChild(banner);
+      }, 2850);
     }
 
     function spawnHeartEffect() {
@@ -653,11 +801,14 @@
       }, 1600);
     }
 
-    function appendChatSystem(text) {
+    function appendChatSystem(text, isGift = false) {
       const div = document.createElement('div');
-      div.className = 'chat-msg system';
+      div.className = isGift ? 'chat-msg gift-log' : 'chat-msg system';
       div.textContent = text;
       chatFeed.appendChild(div);
+      while (chatFeed.children.length > 60) {
+        chatFeed.removeChild(chatFeed.firstChild);
+      }
       chatFeed.scrollTop = chatFeed.scrollHeight;
     }
 
@@ -726,6 +877,8 @@
       hostMediaControls.classList.toggle('hidden', currentState !== LIVE_STATES.LIVE_HOST);
       chatOverlay.classList.toggle('hidden', ![LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER].includes(currentState));
       btnLike.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
+      btnToggleGifts.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
+      giftDrawer.classList.add('hidden');
 
       updateRoomBadge();
     }
@@ -773,9 +926,11 @@
       media.setRoomId(roomId);
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
+      giftBannerLayer.innerHTML = '';
       currentRoomId = roomId;
       viewersCount = 1;
       likesCount = 0;
+      roomGiftCoins = 0;
       setState(LIVE_STATES.LIVE_VIEWER);
       setLog('Entrando a la sala...');
       wsSend({ type: 'join-room', roomId, viewerName: getNickname() });
@@ -790,9 +945,11 @@
       media.destroy();
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
+      giftBannerLayer.innerHTML = '';
       currentRoomId = null;
       viewersCount = 0;
       likesCount = 0;
+      roomGiftCoins = 0;
       document.getElementById('endedSummary').textContent =
         summaryText || 'Cámara, micrófono y sala cerrados correctamente.';
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
@@ -829,13 +986,44 @@
         if (msg.type === 'welcome') {
           myClientId = persistentUserId;
           serverSfuEnabled = Boolean(msg.sfuEnabled);
+          if (Array.isArray(msg.giftCatalog)) {
+            giftCatalog = msg.giftCatalog;
+            renderGiftCatalog();
+          }
         } else if (msg.type === 'identity-ready') {
           myClientId = msg.userId || persistentUserId;
           serverSfuEnabled = Boolean(msg.sfuEnabled);
+          if (typeof msg.coinsBalance === 'number') myCoinsBalance = msg.coinsBalance;
+          if (typeof msg.earnedCoins === 'number') myEarnedCoins = msg.earnedCoins;
+          updateWalletUI();
+          if (Array.isArray(msg.giftCatalog)) {
+            giftCatalog = msg.giftCatalog;
+            renderGiftCatalog();
+          }
           if (!inputNickname.value.trim() && msg.displayName && !msg.displayName.startsWith('Usuario_')) {
             inputNickname.value = msg.displayName;
             saveNickname(msg.displayName);
           }
+        } else if (msg.type === 'wallet-updated') {
+          if (typeof msg.coinsBalance === 'number') myCoinsBalance = msg.coinsBalance;
+          if (typeof msg.earnedCoins === 'number') myEarnedCoins = msg.earnedCoins;
+          updateWalletUI();
+          if (msg.note) setLog(msg.note);
+        } else if (msg.type === 'gift-error') {
+          if (typeof msg.coinsBalance === 'number') {
+            myCoinsBalance = msg.coinsBalance;
+            updateWalletUI();
+          }
+          setLog(msg.reason === 'insufficient-funds' ? 'No tienes suficientes monedas para ese regalo.' : 'No se pudo enviar el regalo.');
+        } else if (msg.type === 'room-gift') {
+          if (typeof msg.totalRoomGiftCoins === 'number') {
+            roomGiftCoins = msg.totalRoomGiftCoins;
+          } else {
+            roomGiftCoins += Number(msg.giftCost) || 0;
+          }
+          updateRoomBadge();
+          spawnGiftBanner(msg);
+          appendChatSystem(`${msg.giftIcon} ${msg.senderName} envió ${msg.giftName} (${msg.giftCost} 🪙)`, true);
         } else if (msg.type === 'rooms-list') {
           renderRooms(msg.rooms);
         } else if (msg.type === 'room-created') {
@@ -843,9 +1031,11 @@
           media.setRoomId(msg.roomId);
           chatFeed.innerHTML = '';
           heartsLayer.innerHTML = '';
+          giftBannerLayer.innerHTML = '';
           likesCount = 0;
+          roomGiftCoins = 0;
           setState(LIVE_STATES.LIVE_HOST);
-          appendChatSystem('Sala en vivo iniciada. El chat está activo.');
+          appendChatSystem('Sala en vivo iniciada. El chat y los regalos están activos.');
           setLog(`Transmitiendo: ${msg.title}`);
 
           if (msg.sfuEnabled || serverSfuEnabled) {
@@ -863,6 +1053,7 @@
           media.setRoomId(msg.roomId);
           viewersCount = msg.viewersCount || 1;
           likesCount = msg.likesCount || 0;
+          roomGiftCoins = msg.giftCoins || 0;
           updateRoomBadge();
           setLog(`Viendo "${msg.title}".`);
 
@@ -929,10 +1120,21 @@
       };
     }
 
+    renderGiftCatalog();
+    updateWalletUI();
+
     inputNickname.addEventListener('change', () => {
       const nick = inputNickname.value.trim().slice(0, 24);
       saveNickname(nick);
       wsSend({ type: 'auth-identity', userId: persistentUserId, displayName: nick });
+    });
+
+    document.getElementById('btnTopupCoins').addEventListener('click', () => {
+      wsSend({ type: 'topup-test-coins' });
+    });
+
+    btnToggleGifts.addEventListener('click', () => {
+      giftDrawer.classList.toggle('hidden');
     });
 
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
@@ -980,6 +1182,7 @@
       }
       viewersCount = 0;
       likesCount = 0;
+      roomGiftCoins = 0;
       wsSend({ type: 'create-room', title, hostName: getNickname() });
     });
 
