@@ -1,9 +1,9 @@
--- StarVibe Schema v1.5.0 (Postgres)
+-- StarVibe Schema v1.5.1 (Postgres)
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'viewer', -- viewer | host | admin
-  status TEXT NOT NULL DEFAULT 'active', -- active | suspended
+  role TEXT NOT NULL DEFAULT 'viewer',
+  status TEXT NOT NULL DEFAULT 'active',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS live_rooms (
   id TEXT PRIMARY KEY,
   host_user_id TEXT NOT NULL REFERENCES users(id),
   title TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'live', -- live | ended
+  status TEXT NOT NULL DEFAULT 'live',
   peak_viewers INTEGER NOT NULL DEFAULT 0,
   total_likes INTEGER NOT NULL DEFAULT 0,
   started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

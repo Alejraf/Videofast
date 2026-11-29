@@ -3,7 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { PostgresRepository } from './db/postgresRepository.js';
+import { PostgresRepository } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,7 +46,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.5.0',
+    version: '1.5.1',
     dbConnected: repo.enabled,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()

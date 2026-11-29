@@ -5,7 +5,6 @@ export function sanitizeText(str, maxLen = 140) {
 export class RoomStore {
   constructor(repo = null) {
     this.repo = repo;
-    // roomId -> { roomId, title, hostId, hostName, hostWs, viewers: Map<clientId, ws>, bannedIds: Set<string>, likesCount, peakViewers, createdAt }
     this.rooms = new Map();
   }
 

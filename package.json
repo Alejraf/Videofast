@@ -1,6 +1,6 @@
 {
   "name": "starvibe-live",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "type": "module",
   "description": "StarVibe - Persistencia Postgres + RoomStore modular + WebRtcMediaAdapter",
   "main": "server.js",
