@@ -1,14 +1,15 @@
 {
   "name": "starvibe-live",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
-  "description": "StarVibe - Identidad persistente + Postgres + RoomStore modular + WebRtcMediaAdapter",
+  "description": "StarVibe - Bloque 3 SFU LiveKit + Identidad persistente + Postgres",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "express": "^4.21.2",
+    "livekit-server-sdk": "^2.9.1",
     "pg": "^8.13.1",
     "ws": "^8.18.0"
   },

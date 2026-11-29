@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
+import { AccessToken } from 'livekit-server-sdk';
 import { PostgresRepository, sanitizeId } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
@@ -12,6 +13,11 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 const PORT = process.env.PORT || 3000;
+
+const LIVEKIT_URL = (process.env.LIVEKIT_URL || '').trim();
+const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
+const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
+const sfuEnabled = Boolean(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
 
 const repo = new PostgresRepository();
 const store = new RoomStore(repo);
@@ -46,11 +52,70 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.6.0',
+    version: '1.7.0',
     dbConnected: repo.enabled,
+    sfuEnabled,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
+});
+
+app.post('/api/livekit/token', async (req, res) => {
+  if (!sfuEnabled) {
+    return res.status(200).json({ sfuEnabled: false });
+  }
+
+  const roomId = sanitizeId(req.body?.roomId);
+  const userId = sanitizeId(req.body?.userId);
+  const displayName = sanitizeText(req.body?.displayName, 24) || 'Usuario';
+
+  if (!roomId || !userId) {
+    return res.status(400).json({ error: 'roomId y userId requeridos' });
+  }
+
+  const room = store.getRoom(roomId);
+  if (!room) {
+    return res.status(404).json({ error: 'Sala no activa' });
+  }
+
+  const isHost = room.hostId === userId;
+  if (!isHost) {
+    let banned = room.bannedIds.has(userId);
+    if (!banned) {
+      banned = await repo.isBanned(roomId, userId);
+    }
+    if (banned) {
+      return res.status(403).json({ error: 'Usuario expulsado de esta sala' });
+    }
+  }
+
+  try {
+    const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+      identity: userId,
+      name: displayName,
+      ttl: '4h'
+    });
+
+    at.addGrant({
+      room: roomId,
+      roomJoin: true,
+      canPublish: isHost,
+      canSubscribe: true,
+      canPublishData: true,
+      roomAdmin: isHost
+    });
+
+    const token = await at.toJwt();
+    return res.status(200).json({
+      sfuEnabled: true,
+      wsUrl: LIVEKIT_URL,
+      token,
+      role: isHost ? 'host' : 'viewer'
+    });
+  } catch (err) {
+    console.error('Error generando token LiveKit:', err);
+    return res.status(500).json({ error: 'No se pudo generar token SFU' });
+  }
 });
 
 app.get('*', (_req, res) => {
@@ -104,7 +169,12 @@ wss.on('connection', (ws) => {
   ws.displayName = `Usuario_${fallbackId.slice(-4)}`;
   ws.lastChatAt = 0;
 
-  sendJson(ws, { type: 'welcome', clientId: ws.clientId, displayName: ws.displayName });
+  sendJson(ws, {
+    type: 'welcome',
+    clientId: ws.clientId,
+    displayName: ws.displayName,
+    sfuEnabled
+  });
   sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
 
   ws.on('message', async (raw) => {
@@ -129,7 +199,8 @@ wss.on('connection', (ws) => {
       sendJson(ws, {
         type: 'identity-ready',
         userId: ws.clientId,
-        displayName: ws.displayName
+        displayName: ws.displayName,
+        sfuEnabled
       });
       return;
     }
@@ -155,7 +226,8 @@ wss.on('connection', (ws) => {
         type: 'room-created',
         roomId: room.roomId,
         title: room.title,
-        hostName: room.hostName
+        hostName: room.hostName,
+        sfuEnabled
       });
       broadcastRoomList();
       return;
@@ -179,14 +251,16 @@ wss.on('connection', (ws) => {
         title: room.title,
         hostName: room.hostName,
         viewersCount,
-        likesCount: room.likesCount
+        likesCount: room.likesCount,
+        sfuEnabled
       });
 
       sendJson(room.hostWs, {
         type: 'viewer-joined',
         viewerId: ws.clientId,
         viewerName,
-        viewersCount
+        viewersCount,
+        sfuEnabled
       });
 
       broadcastToRoom(room, {
@@ -332,5 +406,5 @@ wss.on('connection', (ws) => {
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server activo en puerto ${PORT}`);
+  console.log(`StarVibe Live Server activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });
