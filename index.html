@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+9<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -468,4 +468,653 @@
         this.requestNativeMediaPermsIfNeeded();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('La cámara o micrófono no están disponibles en este dispositivo.');
-    
+                  const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: this.facingMode },
+            width: { ideal: 1280, max: 1920 },
+            height: { ideal: 720, max: 1080 },
+            frameRate: { ideal: 30, max: 30 }
+          },
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+        this.localStream = stream;
+        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        if (this.videoEl) {
+          this.videoEl.muted = true;
+          this.videoEl.srcObject = this.localStream;
+          await this.videoEl.play().catch(() => {});
+        }
+        return this.localStream;
+      }
+
+      async switchCamera() {
+        if (this.streamType !== STREAM_TYPES.CAMERA) return null;
+        this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+        return this.startPreview();
+      }
+
+      toggleMic() {
+        this.micEnabled = !this.micEnabled;
+        if (this.localStream) {
+          this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        }
+        if (this.hasNativeBridge() && typeof window.StarVibeNative.setMicEnabled === 'function') {
+          try {
+            window.StarVibeNative.setMicEnabled(this.micEnabled);
+          } catch (_) {}
+        }
+        return this.micEnabled;
+      }
+
+      releaseMedia() {
+        if (this.localStream) {
+          this.localStream.getTracks().forEach((track) => {
+            try { track.stop(); } catch (_) {}
+          });
+          this.localStream = null;
+        }
+        this.hostPeers.forEach((pc) => {
+          try { pc.close(); } catch (_) {}
+        });
+        this.hostPeers.clear();
+        if (this.viewerPc) {
+          try { this.viewerPc.close(); } catch (_) {}
+          this.viewerPc = null;
+        }
+        if (this.lkRoom) {
+          try { this.lkRoom.disconnect(); } catch (_) {}
+          this.lkRoom = null;
+        }
+        this.sfuActive = false;
+      }
+    }
+
+    const els = {
+      coinsBadge: document.getElementById('coinsBadge'),
+      stateBadge: document.getElementById('stateBadge'),
+      idleCoinsText: document.getElementById('idleCoinsText'),
+      idleEarnedText: document.getElementById('idleEarnedText'),
+      btnTopupCoins: document.getElementById('btnTopupCoins'),
+      viewIdle: document.getElementById('viewIdle'),
+      viewStage: document.getElementById('viewStage'),
+      viewEnded: document.getElementById('viewEnded'),
+      inputNickname: document.getElementById('inputNickname'),
+      btnOpenPreview: document.getElementById('btnOpenPreview'),
+      roomsContainer: document.getElementById('roomsContainer'),
+      videoStage: document.getElementById('videoStage'),
+      gamePreviewBox: document.getElementById('gamePreviewBox'),
+      gamePreviewDesc: document.getElementById('gamePreviewDesc'),
+      remoteAudioBin: document.getElementById('remoteAudioBin'),
+      giftBannerLayer: document.getElementById('giftBannerLayer'),
+      heartsLayer: document.getElementById('heartsLayer'),
+      liveTag: document.getElementById('liveTag'),
+      roomTag: document.getElementById('roomTag'),
+      chatOverlay: document.getElementById('chatOverlay'),
+      chatFeed: document.getElementById('chatFeed'),
+      giftDrawer: document.getElementById('giftDrawer'),
+      drawerCoinsLabel: document.getElementById('drawerCoinsLabel'),
+      giftGrid: document.getElementById('giftGrid'),
+      chatForm: document.getElementById('chatForm'),
+      chatInput: document.getElementById('chatInput'),
+      btnToggleGifts: document.getElementById('btnToggleGifts'),
+      btnLike: document.getElementById('btnLike'),
+      previewForm: document.getElementById('previewForm'),
+      btnModeCamera: document.getElementById('btnModeCamera'),
+      btnModeGame: document.getElementById('btnModeGame'),
+      inputGameName: document.getElementById('inputGameName'),
+      inputTitle: document.getElementById('inputTitle'),
+      cameraPreviewRow: document.getElementById('cameraPreviewRow'),
+      gamePreviewMicRow: document.getElementById('gamePreviewMicRow'),
+      btnSwitchCam: document.getElementById('btnSwitchCam'),
+      btnToggleMic: document.getElementById('btnToggleMic'),
+      btnToggleMicGame: document.getElementById('btnToggleMicGame'),
+      btnGoLive: document.getElementById('btnGoLive'),
+      btnCancelPreview: document.getElementById('btnCancelPreview'),
+      liveControls: document.getElementById('liveControls'),
+      hostMediaControls: document.getElementById('hostMediaControls'),
+      btnLiveCam: document.getElementById('btnLiveCam'),
+      btnLiveMic: document.getElementById('btnLiveMic'),
+      btnEndLive: document.getElementById('btnEndLive'),
+      endedSummary: document.getElementById('endedSummary'),
+      btnBackHome: document.getElementById('btnBackHome'),
+      statusLog: document.getElementById('statusLog')
+    };
+
+    const userId = getOrCreatePersistentUserId();
+    const savedNick = loadSavedNickname();
+    if (savedNick && els.inputNickname) els.inputNickname.value = savedNick;
+
+    let appState = LIVE_STATES.IDLE;
+    let streamMode = STREAM_TYPES.CAMERA;
+    let currentRoomId = null;
+    let isHostRoom = false;
+    let coinsBalance = 500;
+    let earnedCoins = 0;
+    let giftCatalog = DEFAULT_GIFTS.slice();
+    let ws = null;
+    let reconnectTimeout = null;
+    let roomStats = { viewers: 0, likes: 0, coins: 0 };
+
+    const media = new StarVibeMediaAdapter({
+      videoEl: els.videoStage,
+      audioBinEl: els.remoteAudioBin,
+      sendSignal: (payload) => sendWs(payload),
+      onRemoteStream: (stream) => {
+        if (els.videoStage) {
+          els.videoStage.muted = false;
+          els.videoStage.srcObject = stream;
+          els.videoStage.play().catch(() => {});
+        }
+      },
+      onStatus: (msg) => setStatus(msg)
+    });
+
+    function setStatus(msg) {
+      if (els.statusLog) els.statusLog.textContent = msg;
+    }
+
+    function updateWalletUI() {
+      if (els.coinsBadge) els.coinsBadge.textContent = `🪙 ${coinsBalance}`;
+      if (els.idleCoinsText) els.idleCoinsText.textContent = String(coinsBalance);
+      if (els.idleEarnedText) els.idleEarnedText.textContent = String(earnedCoins);
+      if (els.drawerCoinsLabel) els.drawerCoinsLabel.textContent = `Saldo: ${coinsBalance} 🪙`;
+    }
+
+    function updateRoomTag() {
+      if (els.roomTag) {
+        els.roomTag.textContent = `${roomStats.viewers} viendo • ❤️ ${roomStats.likes} • 🪙 ${roomStats.coins}`;
+      }
+    }
+
+    function setAppState(nextState) {
+      appState = nextState;
+      if (els.stateBadge) els.stateBadge.textContent = nextState;
+      els.viewIdle.classList.toggle('hidden', nextState !== LIVE_STATES.IDLE);
+      els.viewStage.classList.toggle('hidden', nextState !== LIVE_STATES.PREVIEW && nextState !== LIVE_STATES.LIVE_HOST && nextState !== LIVE_STATES.LIVE_VIEWER);
+      els.viewEnded.classList.toggle('hidden', nextState !== LIVE_STATES.ENDED);
+
+      const isPreview = nextState === LIVE_STATES.PREVIEW;
+      const isLive = nextState === LIVE_STATES.LIVE_HOST || nextState === LIVE_STATES.LIVE_VIEWER;
+      els.previewForm.classList.toggle('hidden', !isPreview);
+      els.liveControls.classList.toggle('hidden', !isLive);
+      els.chatOverlay.classList.toggle('hidden', !isLive);
+      els.hostMediaControls.classList.toggle('hidden', nextState !== LIVE_STATES.LIVE_HOST || streamMode !== STREAM_TYPES.CAMERA);
+
+      if (isPreview) {
+        els.liveTag.textContent = 'VISTA PREVIA';
+      } else if (nextState === LIVE_STATES.LIVE_HOST) {
+        els.liveTag.textContent = streamMode === STREAM_TYPES.GAME ? 'EN VIVO • JUEGO' : 'EN VIVO • CÁMARA';
+      } else if (nextState === LIVE_STATES.LIVE_VIEWER) {
+        els.liveTag.textContent = 'VIENDO EN VIVO';
+      }
+    }
+
+    function updateMicLabels() {
+      const label = media.micEnabled ? 'Mic: Activo' : 'Mic: Silenciado';
+      els.btnToggleMic.textContent = label;
+      els.btnToggleMicGame.textContent = label;
+      els.btnLiveMic.textContent = label;
+    }
+
+    function applyStreamModeUI(mode) {
+      streamMode = mode === STREAM_TYPES.GAME ? STREAM_TYPES.GAME : STREAM_TYPES.CAMERA;
+      media.setStreamType(streamMode);
+      els.btnModeCamera.classList.toggle('active', streamMode === STREAM_TYPES.CAMERA);
+      els.btnModeGame.classList.toggle('active', streamMode === STREAM_TYPES.GAME);
+      els.inputGameName.classList.toggle('hidden', streamMode !== STREAM_TYPES.GAME);
+      els.cameraPreviewRow.classList.toggle('hidden', streamMode !== STREAM_TYPES.CAMERA);
+      els.gamePreviewMicRow.classList.toggle('hidden', streamMode !== STREAM_TYPES.GAME);
+      els.gamePreviewBox.classList.toggle('hidden', streamMode !== STREAM_TYPES.GAME);
+      if (streamMode === STREAM_TYPES.GAME) {
+        const gName = (els.inputGameName.value || '').trim();
+        els.gamePreviewDesc.textContent = gName
+          ? `Transmitirás "${gName}". Al tocar "Transmitir ahora" se activará la captura de pantalla.`
+          : 'Al tocar "Transmitir ahora", se activará la captura de pantalla del juego y podrás abrir tu juego en el celular.';
+      }
+    }
+
+    function appendChatLine(html, extraClass = '') {
+      const div = document.createElement('div');
+      div.className = `chat-msg ${extraClass}`.trim();
+      div.innerHTML = html;
+      els.chatFeed.appendChild(div);
+      els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
+    }
+
+    function spawnHeart() {
+      const heart = document.createElement('div');
+      heart.className = 'floating-heart';
+      heart.textContent = '❤️';
+      heart.style.right = `${14 + Math.floor(Math.random() * 44)}px`;
+      els.heartsLayer.appendChild(heart);
+      setTimeout(() => heart.remove(), 1600);
+    }
+
+    function showGiftBanner(senderName, giftIcon, giftName, giftCost) {
+      const banner = document.createElement('div');
+      banner.className = 'gift-banner';
+      banner.innerHTML = `<span class="gift-banner-icon">${giftIcon}</span><span>${senderName} envió ${giftName} (${giftCost} 🪙)</span>`;
+      els.giftBannerLayer.appendChild(banner);
+      setTimeout(() => banner.remove(), 2900);
+    }
+
+    function renderGifts() {
+      els.giftGrid.innerHTML = '';
+      giftCatalog.forEach((gift) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'gift-card';
+        card.innerHTML = `<span class="gift-icon">${gift.icon}</span><span class="gift-name">${gift.name}</span><span class="gift-cost">${gift.cost} 🪙</span>`;
+        card.addEventListener('click', () => {
+          sendWs({ type: 'send-gift', giftId: gift.id });
+          els.giftDrawer.classList.add('hidden');
+        });
+        els.giftGrid.appendChild(card);
+      });
+    }
+
+    function renderRooms(rooms = []) {
+      els.roomsContainer.innerHTML = '';
+      if (!Array.isArray(rooms) || rooms.length === 0) {
+        els.roomsContainer.innerHTML = '<div class="room-meta">No hay transmisiones activas ahora mismo. ¡Crea la primera!</div>';
+        return;
+      }
+      rooms.forEach((room) => {
+        const item = document.createElement('div');
+        item.className = 'room-item';
+        const modeLabel = room.streamType === 'game'
+          ? `🎮 ${room.gameName || 'Juego'}`
+          : '📷 Cámara';
+        item.innerHTML = `
+          <div>
+            <div class="room-title">${room.title || 'Live en StarVibe'}</div>
+            <div class="room-meta">${room.hostName || 'Anfitrión'} • ${modeLabel} • ${room.viewersCount || 0} viendo</div>
+          </div>
+          <button class="btn-join" type="button">Ver</button>
+        `;
+        item.querySelector('.btn-join').addEventListener('click', () => {
+          const nick = (els.inputNickname.value || '').trim();
+          saveNickname(nick);
+          isHostRoom = false;
+          currentRoomId = room.roomId;
+          media.setRoomId(room.roomId);
+          els.chatFeed.innerHTML = '';
+          roomStats = {
+            viewers: room.viewersCount || 0,
+            likes: room.likesCount || 0,
+            coins: room.giftCoins || 0
+          };
+          updateRoomTag();
+          setAppState(LIVE_STATES.LIVE_VIEWER);
+          sendWs({ type: 'join-room', roomId: room.roomId, viewerName: nick || undefined });
+        });
+        els.roomsContainer.appendChild(item);
+      });
+    }
+
+    async function fetchRoomsFallback() {
+      try {
+        const res = await fetch('/api/rooms', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && Array.isArray(data.rooms)) {
+          renderRooms(data.rooms);
+        }
+      } catch (_) {}
+    }
+
+    function sendWs(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+        return true;
+      }
+      return false;
+    }
+
+    function handleServerMessage(msg) {
+      if (!msg || !msg.type) return;
+
+      if (msg.type === 'welcome') {
+        if (Array.isArray(msg.giftCatalog) && msg.giftCatalog.length) {
+          giftCatalog = msg.giftCatalog;
+          renderGifts();
+        }
+        const nick = (els.inputNickname.value || '').trim();
+        sendWs({
+          type: 'auth-identity',
+          userId,
+          displayName: nick || undefined
+        });
+        sendWs({ type: 'get-rooms' });
+        setStatus('Conectado al servidor StarVibe.');
+        return;
+      }
+
+      if (msg.type === 'identity-ready') {
+        if (typeof msg.coinsBalance === 'number') coinsBalance = msg.coinsBalance;
+        if (typeof msg.earnedCoins === 'number') earnedCoins = msg.earnedCoins;
+        if (Array.isArray(msg.giftCatalog) && msg.giftCatalog.length) {
+          giftCatalog = msg.giftCatalog;
+          renderGifts();
+        }
+        updateWalletUI();
+        return;
+      }
+
+      if (msg.type === 'rooms-list') {
+        renderRooms(msg.rooms || []);
+        return;
+      }
+
+      if (msg.type === 'wallet-updated') {
+        if (typeof msg.coinsBalance === 'number') coinsBalance = msg.coinsBalance;
+        if (typeof msg.earnedCoins === 'number') earnedCoins = msg.earnedCoins;
+        updateWalletUI();
+        if (msg.note) setStatus(msg.note);
+        return;
+      }
+
+      if (msg.type === 'room-created') {
+        currentRoomId = msg.roomId;
+        media.setRoomId(msg.roomId);
+        roomStats = { viewers: 0, likes: 0, coins: msg.giftCoins || 0 };
+        updateRoomTag();
+        if (streamMode === STREAM_TYPES.GAME) {
+          const startedNative = media.startNativeGameCapture({
+            roomId: msg.roomId,
+            gameName: (els.inputGameName.value || '').trim()
+          });
+          setStatus(
+            startedNative
+              ? 'Captura de pantalla iniciada. Abre tu juego.'
+              : 'Sala de juego creada (modo web/sin puente nativo).'
+          );
+        } else {
+          setStatus('¡Estás en vivo con cámara!');
+        }
+        return;
+      }
+
+      if (msg.type === 'room-joined') {
+        currentRoomId = msg.roomId;
+        media.setRoomId(msg.roomId);
+        roomStats = {
+          viewers: msg.viewersCount || 0,
+          likes: msg.likesCount || 0,
+          coins: msg.giftCoins || 0
+        };
+        updateRoomTag();
+        setStatus(`Conectado a "${msg.title || 'Live'}"`);
+        return;
+      }
+
+      if (msg.type === 'viewers-count' || msg.type === 'viewer-joined' || msg.type === 'viewer-left') {
+        if (typeof msg.viewersCount === 'number') {
+          roomStats.viewers = msg.viewersCount;
+          updateRoomTag();
+        }
+        return;
+      }
+
+      if (msg.type === 'room-like') {
+        if (typeof msg.likesCount === 'number') {
+          roomStats.likes = msg.likesCount;
+          updateRoomTag();
+        }
+        spawnHeart();
+        return;
+      }
+
+      if (msg.type === 'room-gift') {
+        if (typeof msg.totalRoomGiftCoins === 'number') {
+          roomStats.coins = msg.totalRoomGiftCoins;
+          updateRoomTag();
+        }
+        showGiftBanner(msg.senderName || 'Usuario', msg.giftIcon || '🎁', msg.giftName || 'Regalo', msg.giftCost || 0);
+        appendChatLine(
+          `${msg.giftIcon || '🎁'} <strong>${msg.senderName || 'Usuario'}</strong> envió <strong>${msg.giftName || 'Regalo'}</strong> (${msg.giftCost || 0} 🪙)`,
+          'gift-log'
+        );
+        return;
+      }
+
+      if (msg.type === 'gift-error') {
+        if (typeof msg.coinsBalance === 'number') {
+          coinsBalance = msg.coinsBalance;
+          updateWalletUI();
+        }
+        setStatus(msg.reason === 'insufficient_coins' ? 'No tienes suficientes monedas para ese regalo.' : 'No se pudo enviar el regalo.');
+        return;
+      }
+
+      if (msg.type === 'chat-message') {
+        const authorClass = msg.isHost ? 'chat-author host' : 'chat-author';
+        appendChatLine(`<span class="${authorClass}">${msg.senderName || 'Usuario'}:</span>${msg.text || ''}`);
+        return;
+      }
+
+      if (msg.type === 'chat-system') {
+        appendChatLine(msg.text || '', 'system');
+        return;
+      }
+
+      if (msg.type === 'room-banned' || msg.type === 'room-not-found' || msg.type === 'room-ended') {
+        const reasonText = msg.type === 'room-banned'
+          ? 'Saliste o fuiste expulsado de la sala.'
+          : 'La transmisión finalizó o ya no está disponible.';
+        media.releaseMedia();
+        media.stopNativeGameCapture();
+        currentRoomId = null;
+        els.endedSummary.textContent = reasonText;
+        setAppState(LIVE_STATES.ENDED);
+        setStatus(reasonText);
+        sendWs({ type: 'get-rooms' });
+      }
+    }
+
+    function connectWebSocket() {
+      clearTimeout(reconnectTimeout);
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}`;
+      setStatus('Conectando servidor...');
+
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (err) {
+        setStatus('Error al iniciar conexión. Reintentando...');
+        fetchRoomsFallback();
+        reconnectTimeout = setTimeout(connectWebSocket, 3000);
+        return;
+      }
+
+      ws.addEventListener('open', () => {
+        setStatus('Servidor conectado.');
+      });
+
+      ws.addEventListener('message', (ev) => {
+        try {
+          handleServerMessage(JSON.parse(ev.data));
+        } catch (_) {}
+      });
+
+      ws.addEventListener('close', () => {
+        setStatus('Conexión cerrada. Reconectando...');
+        fetchRoomsFallback();
+        reconnectTimeout = setTimeout(connectWebSocket, 3000);
+      });
+
+      ws.addEventListener('error', () => {
+        setStatus('Sin señal del servidor. Reintentando...');
+        fetchRoomsFallback();
+      });
+    }
+
+    els.btnTopupCoins.addEventListener('click', () => {
+      if (!sendWs({ type: 'topup-test-coins' })) {
+        coinsBalance += 500;
+        updateWalletUI();
+        setStatus('+500 monedas de prueba locales');
+      }
+    });
+
+    els.btnOpenPreview.addEventListener('click', async () => {
+      const nick = (els.inputNickname.value || '').trim();
+      saveNickname(nick);
+      setAppState(LIVE_STATES.PREVIEW);
+      applyStreamModeUI(streamMode);
+      updateMicLabels();
+      if (streamMode === STREAM_TYPES.CAMERA) {
+        try {
+          await media.startPreview();
+          setStatus('Vista previa de cámara lista.');
+        } catch (err) {
+          setStatus(err.message || 'Permiso de cámara denegado.');
+        }
+      } else {
+        setStatus('Modo juego seleccionado.');
+      }
+    });
+
+    els.btnModeCamera.addEventListener('click', async () => {
+      applyStreamModeUI(STREAM_TYPES.CAMERA);
+      try {
+        await media.startPreview();
+        setStatus('Cámara lista.');
+      } catch (err) {
+        setStatus(err.message || 'No se pudo activar la cámara.');
+      }
+    });
+
+    els.btnModeGame.addEventListener('click', () => {
+      app
+          applyStreamModeUI(STREAM_TYPES.GAME);
+      setStatus('Modo juego listo para transmitir pantalla.');
+    });
+
+    els.inputGameName.addEventListener('input', () => {
+      if (streamMode === STREAM_TYPES.GAME) {
+        applyStreamModeUI(STREAM_TYPES.GAME);
+      }
+    });
+
+    els.btnSwitchCam.addEventListener('click', async () => {
+      try {
+        await media.switchCamera();
+        setStatus(`Cámara: ${media.facingMode === 'user' ? 'Frontal' : 'Trasera'}`);
+      } catch (err) {
+        setStatus(err.message || 'No se pudo cambiar de cámara.');
+      }
+    });
+
+    els.btnLiveCam.addEventListener('click', async () => {
+      try {
+        await media.switchCamera();
+        setStatus(`Cámara: ${media.facingMode === 'user' ? 'Frontal' : 'Trasera'}`);
+      } catch (err) {
+        setStatus(err.message || 'No se pudo cambiar de cámara.');
+      }
+    });
+
+    const onToggleMicClick = () => {
+      media.toggleMic();
+      updateMicLabels();
+    };
+    els.btnToggleMic.addEventListener('click', onToggleMicClick);
+    els.btnToggleMicGame.addEventListener('click', onToggleMicClick);
+    els.btnLiveMic.addEventListener('click', onToggleMicClick);
+
+    els.btnGoLive.addEventListener('click', async () => {
+      const nick = (els.inputNickname.value || '').trim();
+      saveNickname(nick);
+      const title = (els.inputTitle.value || '').trim() || (
+        streamMode === STREAM_TYPES.GAME
+          ? `Jugando ${(els.inputGameName.value || '').trim() || 'en vivo'}`
+          : 'Live en StarVibe'
+      );
+      const gameName = streamMode === STREAM_TYPES.GAME ? (els.inputGameName.value || '').trim() : '';
+
+      if (streamMode === STREAM_TYPES.CAMERA && !media.localStream) {
+        try {
+          await media.startPreview();
+        } catch (err) {
+          setStatus(err.message || 'No se pudo iniciar la cámara.');
+          return;
+        }
+      }
+
+      isHostRoom = true;
+      els.chatFeed.innerHTML = '';
+      roomStats = { viewers: 0, likes: 0, coins: 0 };
+      updateRoomTag();
+      setAppState(LIVE_STATES.LIVE_HOST);
+
+      const sent = sendWs({
+        type: 'create-room',
+        title,
+        hostName: nick || undefined,
+        streamType: streamMode,
+        gameName,
+        region: detectRegion()
+      });
+
+      if (!sent) {
+        setStatus('Sin conexión con el servidor para crear la sala.');
+      }
+    });
+
+    els.btnCancelPreview.addEventListener('click', () => {
+      media.releaseMedia();
+      setAppState(LIVE_STATES.IDLE);
+      setStatus('Vista previa cancelada.');
+      sendWs({ type: 'get-rooms' });
+    });
+
+    els.btnEndLive.addEventListener('click', () => {
+      sendWs({ type: isHostRoom ? 'end-room' : 'leave-room', roomId: currentRoomId });
+      media.releaseMedia();
+      media.stopNativeGameCapture();
+      currentRoomId = null;
+      isHostRoom = false;
+      els.endedSummary.textContent = 'Cámara, micrófono y sala cerrados correctamente.';
+      setAppState(LIVE_STATES.ENDED);
+      setStatus('Sesión finalizada.');
+      sendWs({ type: 'get-rooms' });
+    });
+
+    els.btnBackHome.addEventListener('click', () => {
+      setAppState(LIVE_STATES.IDLE);
+      fetchRoomsFallback();
+      sendWs({ type: 'get-rooms' });
+    });
+
+    els.btnToggleGifts.addEventListener('click', () => {
+      els.giftDrawer.classList.toggle('hidden');
+    });
+
+    els.btnLike.addEventListener('click', () => {
+      spawnHeart();
+      sendWs({ type: 'send-like' });
+    });
+
+    els.chatForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = (els.chatInput.value || '').trim();
+      if (!text) return;
+      sendWs({ type: 'chat-message', text });
+      els.chatInput.value = '';
+    });
+
+    renderGifts();
+    updateWalletUI();
+    updateRoomTag();
+    setAppState(LIVE_STATES.IDLE);
+    fetchRoomsFallback();
+    connectWebSocket();
+  </script>
+</body>
+</html>
+
