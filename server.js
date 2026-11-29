@@ -109,6 +109,13 @@ app.get('/health', (_req, res) => {
   });
 });
 
+app.get('/api/rooms', (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    rooms: store.listPublicRooms()
+  });
+});
+
 app.post('/api/livekit/token', async (req, res) => {
   if (!sfuEnabled) {
     return res.status(200).json({ sfuEnabled: false });
@@ -498,4 +505,4 @@ await repo.init();
 server.listen(PORT, () => {
   console.log(`StarVibe Live Server v1.9.2 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });
-          
+    
