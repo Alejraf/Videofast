@@ -1,7 +1,7 @@
 {
   "name": "StarVibe - Transmisiones en Vivo",
   "short_name": "StarVibe",
-  "description": "Plataforma de transmisiones en vivo en tiempo real, juegos en pantalla y regalos virtuales.",
+  "description": "Plataforma de transmisiones en vivo en tiempo real, juegos RTMP y regalos virtuales.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

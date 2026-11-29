@@ -80,6 +80,31 @@
       background: #000000b5; color: #fff; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px;
     }
 
+    .rtmp-card {
+      background: #09090b;
+      border: 1px solid rgba(124, 58, 237, 0.55);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rtmp-title { font-size: 0.86rem; font-weight: 800; color: #c4b5fd; }
+    .rtmp-sub { font-size: 0.76rem; color: var(--muted); line-height: 1.35; }
+    .rtmp-row {
+      display: flex; align-items: center; gap: 6px;
+      background: #18181b; border: 1px solid #27272a; border-radius: 9px; padding: 7px 9px;
+    }
+    .rtmp-val {
+      flex: 1; font-family: monospace; font-size: 0.74rem; color: #fafafa;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .btn-copy {
+      border: none; border-radius: 7px; padding: 6px 10px; background: #7c3aed; color: #fff;
+      font-size: 0.74rem; font-weight: 700; cursor: pointer; flex-shrink: 0;
+    }
+
     .gift-banner-layer {
       position: absolute; top: 48px; left: 10px; right: 10px;
       display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 7;
@@ -198,14 +223,9 @@
     .btn-like { background: rgba(239, 68, 68, 0.92); color: #fff; }
 
     .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-    .controls-single { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
     input[type="text"].field {
       width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
       background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem;
-    }
-    .game-tip {
-      font-size: 0.78rem; color: #c4b5fd; background: rgba(124, 58, 237, 0.14);
-      border: 1px solid rgba(124, 58, 237, 0.35); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px;
     }
     .status-bar { font-size: 0.78rem; color: var(--muted); text-align: center; padding: 4px; word-break: break-word; }
   </style>
@@ -223,7 +243,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;">
-        Cámara o Juego en Pantalla + SFU LiveKit + Regalos (v1.8.1).
+        Cámara o Juego RTMP + SFU LiveKit + Regalos (v1.9.0).
       </p>
       <div class="wallet-bar">
         <span>Saldo: <strong id="idleCoinsText" style="color:#fbbf24;">500</strong> 🪙 • Ganadas: <strong id="idleEarnedText" style="color:#4ade80;">0</strong> 💎</span>
@@ -232,14 +252,42 @@
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <div class="start-grid">
         <button id="btnOpenPreview" class="btn btn-primary" type="button">📹 Live Cámara</button>
-        <button id="btnOpenScreenPreview" class="btn btn-game" type="button">🎮 Live Juego</button>
+        <button id="btnOpenGameSetup" class="btn btn-game" type="button">🎮 Live Juego</button>
       </div>
       <div id="roomsContainer" class="room-list">
         <div class="room-meta">Buscando salas en vivo...</div>
       </div>
     </section>
 
+    <section id="viewGameSetup" class="panel hidden">
+      <h2 style="font-size:1.05rem; margin-bottom:6px; color:#c4b5fd;">🎮 Configurar Live de Juego (RTMP)</h2>
+      <p style="font-size:0.82rem; color:var(--muted); margin-bottom:10px; line-height:1.35;">
+        Crea tu sala y obtén la <strong>URL RTMP</strong> y <strong>Clave</strong> para transmitir la pantalla de tu celular desde <em>PRISM Live Studio</em>, <em>Streamlabs</em> o <em>Larix Broadcaster</em> con audio interno del juego.
+      </p>
+      <input id="inputGameTitle" class="field" type="text" maxlength="60" placeholder="Título de tu partida en vivo..." />
+      <button id="btnStartGameRoom" class="btn btn-game" type="button">Generar sala y clave RTMP</button>
+      <div style="height:8px;"></div>
+      <button id="btnCancelGameSetup" class="btn btn-secondary" type="button">Cancelar</button>
+    </section>
+
     <section id="viewStage" class="panel hidden">
+      <div id="rtmpCredentialsBox" class="rtmp-card hidden">
+        <div class="rtmp-title">📡 Datos RTMP para tu App de Pantalla</div>
+        <div class="rtmp-sub">
+          Pega estos datos en <strong>RTMP personalizado</strong> dentro de PRISM Live / Streamlabs / Larix, inicia la transmisión ahí y luego abre tu juego:
+        </div>
+        <div class="rtmp-row">
+          <span style="font-size:0.72rem; color:#a1a1aa;">URL:</span>
+          <span id="rtmpUrlVal" class="rtmp-val">Generando...</span>
+          <button id="btnCopyRtmpUrl" class="btn-copy" type="button">Copiar</button>
+        </div>
+        <div class="rtmp-row">
+          <span style="font-size:0.72rem; color:#a1a1aa;">Key:</span>
+          <span id="rtmpKeyVal" class="rtmp-val">Generando...</span>
+          <button id="btnCopyRtmpKey" class="btn-copy" type="button">Copiar</button>
+        </div>
+      </div>
+
       <div class="video-box">
         <video id="videoStage" autoplay playsinline></video>
         <div id="remoteAudioBin" class="hidden"></div>
@@ -271,11 +319,8 @@
       </div>
 
       <div id="previewForm" style="margin-top:12px;">
-        <div id="gameTipBox" class="game-tip hidden">
-          Modo Juego activo: tras tocar <strong>Transmitir ahora</strong>, abre tu juego en este celular y StarVibe seguirá transmitiendo tu pantalla y voz en segundo plano.
-        </div>
         <input id="inputTitle" class="field" type="text" maxlength="60" placeholder="Título de tu transmisión en vivo..." />
-        <div id="previewMediaRow" class="controls-row">
+        <div class="controls-row">
           <button id="btnSwitchCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnToggleMic" class="btn btn-secondary" type="button">Mic: Activo</button>
         </div>
@@ -298,7 +343,7 @@
     <section id="viewEnded" class="panel hidden">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión finalizada</h2>
       <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Cámara, pantalla, micrófono y sala cerrados correctamente.
+        Cámara, micrófono y sala cerrados correctamente.
       </p>
       <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
     </section>
@@ -309,6 +354,7 @@
   <script>
     const LIVE_STATES = Object.freeze({
       IDLE: 'IDLE',
+      GAME_SETUP: 'GAME_SETUP',
       PREVIEW: 'PREVIEW',
       LIVE_HOST: 'LIVE_HOST',
       LIVE_VIEWER: 'LIVE_VIEWER',
@@ -352,21 +398,32 @@
       } catch (_) {}
     }
 
+    async function copyTextSafe(text, label, setLog) {
+      if (!text || text === 'Generando...') return;
+      try {
+        await navigator.clipboard.writeText(text);
+        setLog(`${label} copiada al portapapeles.`);
+      } catch (_) {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+        setLog(`${label} copiada.`);
+      }
+    }
+
     class StarVibeMediaAdapter {
-      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onStatus, onScreenEnded }) {
+      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onStatus }) {
         this.videoEl = videoEl;
         this.audioBinEl = audioBinEl;
         this.sendSignal = sendSignal;
         this.onRemoteStream = onRemoteStream;
         this.onStatus = onStatus || (() => {});
-        this.onScreenEnded = onScreenEnded || (() => {});
         this.localStream = null;
-        this.extraStreams = [];
-        this.audioContext = null;
         this.facingMode = 'user';
         this.micEnabled = true;
-        this.isScreenMode = false;
-        this.micTrackRef = null;
         this.roomId = null;
         this.sfuActive = false;
         this.lkRoom = null;
@@ -387,9 +444,7 @@
 
       async startPreview() {
         this.releaseMedia();
-        this.isScreenMode = false;
         this.videoEl.classList.remove('contain-screen');
-
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
         }
@@ -410,94 +465,7 @@
         } catch (_) {
           this.localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
         }
-        const audioTrack = this.localStream.getAudioTracks()[0] || null;
-        this.micTrackRef = audioTrack;
-        if (audioTrack) audioTrack.enabled = this.micEnabled;
-
-        this.videoEl.muted = true;
-        this.videoEl.playsInline = true;
-        this.videoEl.srcObject = this.localStream;
-        await this.videoEl.play().catch(() => {});
-        return this.localStream;
-      }
-
-      async startScreenShare() {
-        this.releaseMedia();
-        this.isScreenMode = true;
-        this.videoEl.classList.add('contain-screen');
-
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-          this.isScreenMode = false;
-          this.videoEl.classList.remove('contain-screen');
-          throw new Error('Este dispositivo o WebView no permite captura de pantalla (getDisplayMedia).');
-        }
-
-        let displayStream;
-        try {
-          displayStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              width: { ideal: 720, max: 1280 },
-              height: { ideal: 1280, max: 1280 },
-              frameRate: { ideal: 24, max: 30 }
-            },
-            audio: true
-          });
-        } catch (err) {
-          this.isScreenMode = false;
-          this.videoEl.classList.remove('contain-screen');
-          throw err;
-        }
-        this.extraStreams.push(displayStream);
-
-        let micStream = null;
-        try {
-          micStream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
-            },
-            video: false
-          });
-          this.extraStreams.push(micStream);
-        } catch (_) {}
-
-        const screenVideoTrack = displayStream.getVideoTracks()[0];
-        if (!screenVideoTrack) {
-          this.releaseMedia();
-          throw new Error('No se obtuvo pista de video de la pantalla.');
-        }
-
-        screenVideoTrack.onended = () => {
-          this.onScreenEnded();
-        };
-
-        const tracks = [screenVideoTrack];
-        const sysAudioTracks = displayStream.getAudioTracks();
-        const micAudioTrack = micStream ? micStream.getAudioTracks()[0] : null;
-        this.micTrackRef = micAudioTrack || null;
-        if (micAudioTrack) micAudioTrack.enabled = this.micEnabled;
-
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx && sysAudioTracks.length > 0 && micAudioTrack) {
-          try {
-            this.audioContext = new AudioCtx();
-            const dest = this.audioContext.createMediaStreamDestination();
-            const sysSrc = this.audioContext.createMediaStreamSource(new MediaStream(sysAudioTracks));
-            const micSrc = this.audioContext.createMediaStreamSource(new MediaStream([micAudioTrack]));
-            sysSrc.connect(dest);
-            micSrc.connect(dest);
-            tracks.push(...dest.stream.getAudioTracks());
-          } catch (_) {
-            tracks.push(micAudioTrack);
-          }
-        } else if (micAudioTrack) {
-          tracks.push(micAudioTrack);
-        } else if (sysAudioTracks.length > 0) {
-          tracks.push(sysAudioTracks[0]);
-        }
-
-        this.localStream = new MediaStream(tracks);
+        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
         this.videoEl.muted = true;
         this.videoEl.playsInline = true;
         this.videoEl.srcObject = this.localStream;
@@ -524,21 +492,18 @@
         if (videoTrack) {
           await room.localParticipant.publishTrack(videoTrack, {
             simulcast: true,
-            videoEncoding: {
-              maxBitrate: this.isScreenMode ? 950000 : 850000,
-              maxFramerate: 24
-            }
+            videoEncoding: { maxBitrate: 850000, maxFramerate: 24 }
           });
         }
         if (audioTrack) {
-          audioTrack.enabled = this.micEnabled || (this.isScreenMode && Boolean(this.audioContext));
+          audioTrack.enabled = this.micEnabled;
           await room.localParticipant.publishTrack(audioTrack);
         }
-        this.onStatus(this.isScreenMode ? 'Transmitiendo juego/pantalla por SFU LiveKit.' : 'Transmitiendo cámara por SFU LiveKit.');
+        this.onStatus('Transmitiendo por SFU LiveKit.');
         return true;
       }
 
-      async connectSfuViewer({ wsUrl, token }) {
+      async connectSfuViewer({ wsUrl, token, muteAudio = false, containScreen = false }) {
         const LK = window.LivekitClient;
         if (!LK) return false;
         this._disconnectLiveKit();
@@ -549,15 +514,20 @@
         });
         this.lkRoom = room;
         this.sfuActive = true;
-        this.videoEl.muted = false;
+        this.videoEl.muted = muteAudio;
         this.videoEl.playsInline = true;
+        if (containScreen) {
+          this.videoEl.classList.add('contain-screen');
+        } else {
+          this.videoEl.classList.remove('contain-screen');
+        }
 
         room.on(LK.RoomEvent.TrackSubscribed, (track) => {
           if (track.kind === 'video') {
             track.attach(this.videoEl);
             this.videoEl.play().catch(() => {});
             if (this.onRemoteStream) this.onRemoteStream();
-          } else if (track.kind === 'audio' && this.audioBinEl) {
+          } else if (track.kind === 'audio' && this.audioBinEl && !muteAudio) {
             const audioEl = track.attach();
             this.audioBinEl.appendChild(audioEl);
           }
@@ -568,12 +538,10 @@
         });
 
         await room.connect(wsUrl, token);
-        this.onStatus('Viendo en vivo por SFU LiveKit.');
         return true;
       }
 
       async switchCamera() {
-        if (this.isScreenMode) return 'screen';
         this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
         const oldVideoTrack = this.localStream ? this.localStream.getVideoTracks()[0] : null;
         await this.startPreview();
@@ -619,9 +587,7 @@
 
       toggleMic() {
         this.micEnabled = !this.micEnabled;
-        if (this.micTrackRef) {
-          this.micTrackRef.enabled = this.micEnabled;
-        } else if (this.localStream) {
+        if (this.localStream) {
           this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
         }
         return this.micEnabled;
@@ -743,23 +709,12 @@
       }
 
       releaseMedia() {
-        if (this.audioContext) {
-          try { this.audioContext.close(); } catch (_) {}
-          this.audioContext = null;
-        }
         if (this.localStream) {
           this.localStream.getTracks().forEach((track) => {
             try { track.stop(); } catch (_) {}
           });
           this.localStream = null;
         }
-        this.extraStreams.forEach((s) => {
-          s.getTracks().forEach((t) => {
-            try { t.stop(); } catch (_) {}
-          });
-        });
-        this.extraStreams = [];
-        this.micTrackRef = null;
         this.videoEl.srcObject = null;
         this.videoEl.classList.remove('contain-screen');
       }
@@ -775,7 +730,6 @@
           this.viewerPc = null;
         }
         this.releaseMedia();
-        this.isScreenMode = false;
         this.roomId = null;
       }
     }
@@ -787,15 +741,15 @@
     const drawerCoinsLabel = document.getElementById('drawerCoinsLabel');
     const statusLog = document.getElementById('statusLog');
     const viewIdle = document.getElementById('viewIdle');
+    const viewGameSetup = document.getElementById('viewGameSetup');
     const viewStage = document.getElementById('viewStage');
     const viewEnded = document.getElementById('viewEnded');
+    const rtmpCredentialsBox = document.getElementById('rtmpCredentialsBox');
+    const rtmpUrlVal = document.getElementById('rtmpUrlVal');
+    const rtmpKeyVal = document.getElementById('rtmpKeyVal');
     const previewForm = document.getElementById('previewForm');
-    const gameTipBox = document.getElementById('gameTipBox');
-    const previewMediaRow = document.getElementById('previewMediaRow');
-    const btnSwitchCam = document.getElementById('btnSwitchCam');
     const liveControls = document.getElementById('liveControls');
     const hostMediaControls = document.getElementById('hostMediaControls');
-    const btnLiveCam = document.getElementById('btnLiveCam');
     const chatOverlay = document.getElementById('chatOverlay');
     const chatFeed = document.getElementById('chatFeed');
     const giftDrawer = document.getElementById('giftDrawer');
@@ -817,6 +771,7 @@
 
     let currentState = LIVE_STATES.IDLE;
     let currentRoomId = null;
+    let currentRoomStreamMode = 'camera';
     let viewersCount = 0;
     let likesCount = 0;
     let roomGiftCoins = 0;
@@ -873,13 +828,8 @@
       videoEl,
       audioBinEl,
       sendSignal: wsSend,
-      onRemoteStream: () => setLog('En vivo.'),
-      onStatus: setLog,
-      onScreenEnded: () => {
-        if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.PREVIEW) {
-          endSession(true, 'Se detuvo la captura de pantalla desde el sistema.');
-        }
-      }
+      onRemoteStream: () => setLog('Señal de video recibida en vivo.'),
+      onStatus: setLog
     });
 
     function getNickname() {
@@ -904,27 +854,34 @@
       return resp.json();
     }
 
+    async function createRtmpIngressForRoom(roomId) {
+      const resp = await fetch('/api/livekit/rtmp-ingress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId,
+          userId: myClientId
+        })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `Error RTMP HTTP ${resp.status}`);
+      }
+      return data;
+    }
+
     function updateMicLabels(enabled) {
       const label = enabled ? 'Mic: Activo' : 'Mic: Silenciado';
       document.getElementById('btnToggleMic').textContent = label;
       document.getElementById('btnLiveMic').textContent = label;
     }
 
-    function syncCaptureModeUI() {
-      const screenMode = Boolean(media.isScreenMode);
-      gameTipBox.classList.toggle('hidden', !screenMode);
-      btnSwitchCam.classList.toggle('hidden', screenMode);
-      btnLiveCam.classList.toggle('hidden', screenMode);
-      previewMediaRow.className = screenMode ? 'controls-single' : 'controls-row';
-      hostMediaControls.className = screenMode ? 'controls-single' : 'controls-row';
-    }
-
     function updateRoomBadge() {
       if (currentState === LIVE_STATES.PREVIEW) {
-        liveTag.textContent = media.isScreenMode ? 'PREVIA JUEGO' : 'VISTA PREVIA';
+        liveTag.textContent = 'VISTA PREVIA';
         roomTag.textContent = 'Listo para emitir';
       } else if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
-        liveTag.textContent = media.isScreenMode && currentState === LIVE_STATES.LIVE_HOST ? 'JUEGO EN VIVO' : 'EN VIVO';
+        liveTag.textContent = currentRoomStreamMode === 'rtmp' ? '🎮 JUEGO EN VIVO' : 'EN VIVO';
         roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount} • 🪙 ${roomGiftCoins}`;
       } else if (currentState === LIVE_STATES.RECONNECTING) {
         liveTag.textContent = 'RECONECTANDO';
@@ -1016,6 +973,7 @@
       stateBadge.textContent = currentState;
 
       viewIdle.classList.toggle('hidden', currentState !== LIVE_STATES.IDLE);
+      viewGameSetup.classList.toggle('hidden', currentState !== LIVE_STATES.GAME_SETUP);
       viewEnded.classList.toggle('hidden', currentState !== LIVE_STATES.ENDED);
       const inStage = [
         LIVE_STATES.PREVIEW,
@@ -1027,13 +985,18 @@
 
       previewForm.classList.toggle('hidden', currentState !== LIVE_STATES.PREVIEW);
       liveControls.classList.toggle('hidden', currentState === LIVE_STATES.PREVIEW);
-      hostMediaControls.classList.toggle('hidden', currentState !== LIVE_STATES.LIVE_HOST);
+
+      const isCameraHost = currentState === LIVE_STATES.LIVE_HOST && currentRoomStreamMode !== 'rtmp';
+      hostMediaControls.classList.toggle('hidden', !isCameraHost);
+
+      const isRtmpHost = currentState === LIVE_STATES.LIVE_HOST && currentRoomStreamMode === 'rtmp';
+      rtmpCredentialsBox.classList.toggle('hidden', !isRtmpHost);
+
       chatOverlay.classList.toggle('hidden', ![LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER].includes(currentState));
       btnLike.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
       btnToggleGifts.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
       giftDrawer.classList.add('hidden');
 
-      syncCaptureModeUI();
       updateRoomBadge();
     }
 
@@ -1054,7 +1017,8 @@
         const info = document.createElement('div');
         const title = document.createElement('div');
         title.className = 'room-title';
-        title.textContent = `🔴 ${room.title}`;
+        const icon = room.streamMode === 'rtmp' ? '🎮' : '🔴';
+        title.textContent = `${icon} ${room.title}`;
 
         const meta = document.createElement('div');
         meta.className = 'room-meta';
@@ -1067,7 +1031,7 @@
         btn.className = 'btn-join';
         btn.type = 'button';
         btn.textContent = 'Ver Live';
-        btn.addEventListener('click', () => joinRoom(room.roomId));
+        btn.addEventListener('click', () => joinRoom(room.roomId, room.streamMode));
 
         item.appendChild(info);
         item.appendChild(btn);
@@ -1075,13 +1039,14 @@
       });
     }
 
-    function joinRoom(roomId) {
+    function joinRoom(roomId, streamMode = 'camera') {
       media.destroy();
       media.setRoomId(roomId);
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
       giftBannerLayer.innerHTML = '';
       currentRoomId = roomId;
+      currentRoomStreamMode = streamMode || 'camera';
       viewersCount = 1;
       likesCount = 0;
       roomGiftCoins = 0;
@@ -1101,11 +1066,14 @@
       heartsLayer.innerHTML = '';
       giftBannerLayer.innerHTML = '';
       currentRoomId = null;
+      currentRoomStreamMode = 'camera';
+      rtmpUrlVal.textContent = 'Generando...';
+      rtmpKeyVal.textContent = 'Generando...';
       viewersCount = 0;
       likesCount = 0;
       roomGiftCoins = 0;
       document.getElementById('endedSummary').textContent =
-        summaryText || 'Cámara, pantalla, micrófono y sala cerrados correctamente.';
+        summaryText || 'Cámara, micrófono y sala cerrados correctamente.';
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
       if (!showSummary) {
         wsSend({ type: 'get-rooms' });
@@ -1182,6 +1150,7 @@
           renderRooms(msg.rooms);
         } else if (msg.type === 'room-created') {
           currentRoomId = msg.roomId;
+          currentRoomStreamMode = msg.streamMode || 'camera';
           media.setRoomId(msg.roomId);
           chatFeed.innerHTML = '';
           heartsLayer.innerHTML = '';
@@ -1189,23 +1158,48 @@
           likesCount = 0;
           roomGiftCoins = 0;
           setState(LIVE_STATES.LIVE_HOST);
-          appendChatSystem(media.isScreenMode
-            ? 'Live de juego/pantalla iniciado. Ya puedes abrir tu juego en este celular.'
-            : 'Sala en vivo iniciada. El chat y los regalos están activos.');
-          setLog(`Transmitiendo: ${msg.title}`);
 
-          if (msg.sfuEnabled || serverSfuEnabled) {
+          if (currentRoomStreamMode === 'rtmp') {
+            appendChatSystem('Sala de juego creada. Copia la URL RTMP y Stream Key en tu app de pantalla.');
+            setLog('Generando credenciales RTMP en LiveKit...');
             try {
+              const ing = await createRtmpIngressForRoom(msg.roomId);
+              rtmpUrlVal.textContent = ing.rtmpUrl || '';
+              rtmpKeyVal.textContent = ing.streamKey || '';
+              setLog('RTMP listo. Inicia la transmisión desde PRISM / Streamlabs / Larix.');
+
               const tok = await requestSfuToken(msg.roomId);
               if (tok.sfuEnabled && tok.token && tok.wsUrl) {
-                await media.connectSfuHost({ wsUrl: tok.wsUrl, token: tok.token });
+                await media.connectSfuViewer({
+                  wsUrl: tok.wsUrl,
+                  token: tok.token,
+                  muteAudio: true,
+                  containScreen: true
+                });
               }
             } catch (err) {
-              setLog(`SFU aviso (respaldo P2P activo): ${err.message || err}`);
+              rtmpUrlVal.textContent = 'Error';
+              rtmpKeyVal.textContent = err.message || 'No disponible';
+              setLog(err.message || 'No se pudo crear RTMP Ingress.');
+            }
+          } else {
+            appendChatSystem('Sala en vivo iniciada. El chat y los regalos están activos.');
+            setLog(`Transmitiendo: ${msg.title}`);
+
+            if (msg.sfuEnabled || serverSfuEnabled) {
+              try {
+                const tok = await requestSfuToken(msg.roomId);
+                if (tok.sfuEnabled && tok.token && tok.wsUrl) {
+                  await media.connectSfuHost({ wsUrl: tok.wsUrl, token: tok.token });
+                }
+              } catch (err) {
+                setLog(`SFU aviso (respaldo P2P activo): ${err.message || err}`);
+              }
             }
           }
         } else if (msg.type === 'room-joined') {
           currentRoomId = msg.roomId;
+          currentRoomStreamMode = msg.streamMode || 'camera';
           media.setRoomId(msg.roomId);
           viewersCount = msg.viewersCount || 1;
           likesCount = msg.likesCount || 0;
@@ -1217,7 +1211,12 @@
             try {
               const tok = await requestSfuToken(msg.roomId);
               if (tok.sfuEnabled && tok.token && tok.wsUrl) {
-                await media.connectSfuViewer({ wsUrl: tok.wsUrl, token: tok.token });
+                await media.connectSfuViewer({
+                  wsUrl: tok.wsUrl,
+                  token: tok.token,
+                  muteAudio: false,
+                  containScreen: currentRoomStreamMode === 'rtmp'
+                });
               }
             } catch (err) {
               setLog(`SFU aviso (respaldo P2P activo): ${err.message || err}`);
@@ -1233,7 +1232,7 @@
         } else if (msg.type === 'viewer-joined') {
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
-          if (!media.sfuActive) {
+          if (!media.sfuActive && currentRoomStreamMode !== 'rtmp') {
             await media.publishToViewer(msg.viewerId);
           }
         } else if (msg.type === 'viewer-left') {
@@ -1293,15 +1292,19 @@
       giftDrawer.classList.toggle('hidden');
     });
 
+    document.getElementById('btnCopyRtmpUrl').addEventListener('click', () => {
+      copyTextSafe(rtmpUrlVal.textContent, 'URL RTMP', setLog);
+    });
+    document.getElementById('btnCopyRtmpKey').addEventListener('click', () => {
+      copyTextSafe(rtmpKeyVal.textContent, 'Stream Key', setLog);
+    });
+
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
       setLog('Abriendo cámara y micrófono...');
       try {
         await media.startPreview();
-        if (!document.getElementById('inputTitle').value.trim()) {
-          document.getElementById('inputTitle').placeholder = 'Título de tu transmisión en vivo...';
-        }
         setState(LIVE_STATES.PREVIEW);
-        setLog('Vista previa de cámara lista.');
+        setLog('Vista previa lista.');
       } catch (err) {
         media.destroy();
         setState(LIVE_STATES.IDLE);
@@ -1309,26 +1312,29 @@
       }
     });
 
-    document.getElementById('btnOpenScreenPreview').addEventListener('click', async () => {
-      setLog('Solicitando permiso de captura de pantalla para juego...');
-      try {
-        await media.startScreenShare();
-        document.getElementById('inputTitle').placeholder = 'Ej: Jugando en vivo desde el celular...';
-        setState(LIVE_STATES.PREVIEW);
-        setLog('Pantalla capturada. Pon un título y toca Transmitir ahora.');
-      } catch (err) {
-        media.destroy();
-        setState(LIVE_STATES.IDLE);
-        setLog(`No se inició captura de pantalla: ${err.message || err}`);
-      }
+    document.getElementById('btnOpenGameSetup').addEventListener('click', () => {
+      media.destroy();
+      setState(LIVE_STATES.GAME_SETUP);
+      setLog('Configura el título de tu partida.');
+    });
+
+    document.getElementById('btnCancelGameSetup').addEventListener('click', () => {
+      setState(LIVE_STATES.IDLE);
+      setLog('Listo para iniciar o ver un live.');
+    });
+
+    document.getElementById('btnStartGameRoom').addEventListener('click', () => {
+      const title = document.getElementById('inputGameTitle').value.trim() || 'Jugando en vivo en StarVibe';
+      viewersCount = 0;
+      likesCount = 0;
+      roomGiftCoins = 0;
+      wsSend({ type: 'create-room', title, hostName: getNickname(), streamMode: 'rtmp' });
     });
 
     async function handleSwitchCam() {
       try {
         const mode = await media.switchCamera();
-        if (mode !== 'screen') {
-          setLog(`Cámara ${mode === 'user' ? 'frontal' : 'trasera'}.`);
-        }
+        setLog(`Cámara ${mode === 'user' ? 'frontal' : 'trasera'}.`);
       } catch (err) {
         setLog(`Aviso al cambiar cámara: ${err.message || err}`);
       }
@@ -1346,12 +1352,10 @@
     document.getElementById('btnLiveMic').addEventListener('click', handleToggleMic);
 
     document.getElementById('btnGoLive').addEventListener('click', async () => {
-      const defaultTitle = media.isScreenMode ? 'Jugando en vivo en StarVibe' : 'Live en StarVibe';
-      const title = document.getElementById('inputTitle').value.trim() || defaultTitle;
+      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
       if (!media.localStream) {
         try {
-          if (media.isScreenMode) await media.startScreenShare();
-          else await media.startPreview();
+          await media.startPreview();
         } catch (err) {
           setLog(`No se pudo iniciar: ${err.message || err}`);
           return;
@@ -1360,7 +1364,7 @@
       viewersCount = 0;
       likesCount = 0;
       roomGiftCoins = 0;
-      wsSend({ type: 'create-room', title, hostName: getNickname() });
+      wsSend({ type: 'create-room', title, hostName: getNickname(), streamMode: 'camera' });
     });
 
     document.getElementById('chatForm').addEventListener('submit', (e) => {

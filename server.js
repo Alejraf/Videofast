@@ -3,7 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { AccessToken } from 'livekit-server-sdk';
+import { AccessToken, IngressClient, IngressInput } from 'livekit-server-sdk';
 import { PostgresRepository, sanitizeId } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
@@ -18,6 +18,18 @@ const LIVEKIT_URL = (process.env.LIVEKIT_URL || '').trim();
 const LIVEKIT_API_KEY = (process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = (process.env.LIVEKIT_API_SECRET || '').trim();
 const sfuEnabled = Boolean(LIVEKIT_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET);
+
+function toLivekitHttpUrl(wsUrl) {
+  if (!wsUrl) return '';
+  if (wsUrl.startsWith('wss://')) return 'https://' + wsUrl.slice(6);
+  if (wsUrl.startsWith('ws://')) return 'http://' + wsUrl.slice(5);
+  return wsUrl;
+}
+
+const LIVEKIT_HTTP_URL = toLivekitHttpUrl(LIVEKIT_URL);
+const ingressClient = sfuEnabled
+  ? new IngressClient(LIVEKIT_HTTP_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+  : null;
 
 const GIFT_CATALOG = Object.freeze([
   { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
@@ -60,11 +72,11 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.8.1',
+    version: '1.9.0',
     dbConnected: repo.enabled,
     sfuEnabled,
+    rtmpIngressEnabled: Boolean(ingressClient),
     giftsEnabled: true,
-    screenGameModeEnabled: true,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
@@ -109,7 +121,7 @@ app.post('/api/livekit/token', async (req, res) => {
     at.addGrant({
       room: roomId,
       roomJoin: true,
-      canPublish: isHost,
+      canPublish: isHost && room.streamMode !== 'rtmp',
       canSubscribe: true,
       canPublishData: true,
       roomAdmin: isHost
@@ -120,11 +132,57 @@ app.post('/api/livekit/token', async (req, res) => {
       sfuEnabled: true,
       wsUrl: LIVEKIT_URL,
       token,
-      role: isHost ? 'host' : 'viewer'
+      role: isHost ? 'host' : 'viewer',
+      streamMode: room.streamMode
     });
   } catch (err) {
     console.error('Error generando token LiveKit:', err);
     return res.status(500).json({ error: 'No se pudo generar token SFU' });
+  }
+});
+
+app.post('/api/livekit/rtmp-ingress', async (req, res) => {
+  if (!ingressClient) {
+    return res.status(400).json({ error: 'LiveKit RTMP Ingress no configurado en el servidor.' });
+  }
+
+  const roomId = sanitizeId(req.body?.roomId);
+  const userId = sanitizeId(req.body?.userId);
+  if (!roomId || !userId) {
+    return res.status(400).json({ error: 'roomId y userId requeridos' });
+  }
+
+  const room = store.getRoom(roomId);
+  if (!room || room.hostId !== userId) {
+    return res.status(403).json({ error: 'Solo el anfitrión de la sala puede crear RTMP Ingress.' });
+  }
+
+  try {
+    if (room.ingressId) {
+      await ingressClient.deleteIngress(room.ingressId).catch(() => {});
+      room.ingressId = null;
+    }
+
+    const ingress = await ingressClient.createIngress(IngressInput.RTMP_INPUT, {
+      name: `starvibe_${roomId}`,
+      roomName: roomId,
+      participantIdentity: `rtmp_${userId}`,
+      participantName: `${room.hostName} (Juego)`
+    });
+
+    room.ingressId = ingress.ingressId || null;
+
+    return res.status(200).json({
+      ok: true,
+      ingressId: ingress.ingressId,
+      rtmpUrl: ingress.url,
+      streamKey: ingress.streamKey
+    });
+  } catch (err) {
+    console.error('Error creando RTMP Ingress en LiveKit:', err);
+    return res.status(500).json({
+      error: `LiveKit Ingress error: ${err?.message || 'Verifica que Ingress esté habilitado en LiveKit Cloud'}`
+    });
   }
 });
 
@@ -152,9 +210,12 @@ function broadcastRoomList() {
   });
 }
 
-function handleStoreEvents(events) {
+async function handleStoreEvents(events) {
   for (const ev of events) {
     if (ev.type === 'room-ended') {
+      if (ev.ingressId && ingressClient) {
+        ingressClient.deleteIngress(ev.ingressId).catch(() => {});
+      }
       ev.viewers.forEach((viewerWs) => {
         sendJson(viewerWs, { type: 'room-ended', roomId: ev.roomId });
       });
@@ -185,6 +246,7 @@ wss.on('connection', (ws) => {
     clientId: ws.clientId,
     displayName: ws.displayName,
     sfuEnabled,
+    rtmpIngressEnabled: Boolean(ingressClient),
     giftCatalog: GIFT_CATALOG
   });
   sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
@@ -215,6 +277,7 @@ wss.on('connection', (ws) => {
         coinsBalance: wallet.coins_balance,
         earnedCoins: wallet.earned_coins,
         sfuEnabled,
+        rtmpIngressEnabled: Boolean(ingressClient),
         giftCatalog: GIFT_CATALOG
       });
       return;
@@ -244,17 +307,19 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create-room') {
-      handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
       const room = await store.createRoom({
         hostWs: ws,
         title: msg.title,
-        hostName: msg.hostName
+        hostName: msg.hostName,
+        streamMode: msg.streamMode
       });
       sendJson(ws, {
         type: 'room-created',
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
+        streamMode: room.streamMode,
         giftCoins: 0,
         sfuEnabled
       });
@@ -263,7 +328,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join-room') {
-      handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
       const res = await store.joinRoom(msg.roomId, ws, msg.viewerName);
       if (!res.ok) {
         sendJson(ws, {
@@ -279,6 +344,7 @@ wss.on('connection', (ws) => {
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
+        streamMode: room.streamMode,
         viewersCount,
         likesCount: room.likesCount,
         giftCoins: room.totalGiftCoins,
@@ -476,17 +542,17 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'leave-room' || msg.type === 'end-room') {
-      handleStoreEvents(await store.removeClientFromRoom(ws));
+      await handleStoreEvents(await store.removeClientFromRoom(ws));
     }
   });
 
   ws.on('close', async () => {
-    handleStoreEvents(await store.removeClientFromRoom(ws));
+    await handleStoreEvents(await store.removeClientFromRoom(ws));
   });
 });
 
 await repo.init();
 
 server.listen(PORT, () => {
-  console.log(`StarVibe Live Server v1.8.1 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
+  console.log(`StarVibe Live Server v1.9.0 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });

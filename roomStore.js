@@ -21,6 +21,7 @@ export class RoomStore {
       roomId: r.roomId,
       title: r.title,
       hostName: r.hostName,
+      streamMode: r.streamMode || 'camera',
       viewersCount: r.viewers.size,
       likesCount: r.likesCount,
       giftCoins: r.totalGiftCoins,
@@ -28,7 +29,7 @@ export class RoomStore {
     }));
   }
 
-  async createRoom({ hostWs, title, hostName }) {
+  async createRoom({ hostWs, title, hostName, streamMode = 'camera' }) {
     const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanTitle = sanitizeText(title, 60) || 'Live en StarVibe';
     const cleanHost = sanitizeText(hostName, 24) || hostWs.displayName;
@@ -40,6 +41,8 @@ export class RoomStore {
       hostId: hostWs.clientId,
       hostName: cleanHost,
       hostWs,
+      streamMode: streamMode === 'rtmp' ? 'rtmp' : 'camera',
+      ingressId: null,
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
@@ -165,7 +168,12 @@ export class RoomStore {
         });
       }
 
-      events.push({ type: 'room-ended', roomId: hostingRoomId, viewers: affectedViewers });
+      events.push({
+        type: 'room-ended',
+        roomId: hostingRoomId,
+        ingressId: room.ingressId || null,
+        viewers: affectedViewers
+      });
       events.push({ type: 'rooms-changed' });
     }
 
