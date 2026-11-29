@@ -35,6 +35,14 @@
     .btn-primary { background: var(--live); color: #fff; }
     .btn-secondary { background: #27272a; color: var(--text); }
     .btn-accent { background: var(--accent); color: #09090b; }
+    .room-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .room-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: #09090b; border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+    }
+    .room-title { font-weight: 700; font-size: 0.95rem; }
+    .room-meta { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .btn-join { padding: 9px 14px; border: none; border-radius: 10px; background: var(--accent); color: #09090b; font-weight: 700; cursor: pointer; }
     .video-box {
       position: relative; width: 100%; aspect-ratio: 9 / 14; max-height: 62dvh;
       background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
@@ -67,21 +75,22 @@
 
   <main>
     <section id="viewIdle" class="panel">
-      <h2 style="font-size:1.05rem; margin-bottom:6px;">Salas en Vivo</h2>
+      <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Fase 1: Prueba de ciclo de vida, cámara, micrófono, reconexión y cierre limpio.
+        Inicia tu live o entra a una sala activa para ver la transmisión en tiempo real (v1.2.0).
       </p>
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
-      <div style="height:10px;"></div>
-      <button id="btnJoinDemo" class="btn btn-secondary" type="button">Entrar como Espectador (Sala Demo)</button>
+      <div id="roomsContainer" class="room-list">
+        <div class="room-meta">Buscando salas en vivo...</div>
+      </div>
     </section>
 
     <section id="viewStage" class="panel hidden">
       <div class="video-box">
-        <video id="videoPreview" autoplay playsinline muted></video>
+        <video id="videoStage" autoplay playsinline></video>
         <div class="overlay-top">
           <span id="liveTag" class="pill-live">VISTA PREVIA</span>
-          <span id="roomTag" class="pill-info">Cámara lista</span>
+          <span id="roomTag" class="pill-info">0 espectadores</span>
         </div>
       </div>
 
@@ -98,7 +107,7 @@
       </div>
 
       <div id="liveControls" class="hidden" style="margin-top:12px;">
-        <div class="controls-row">
+        <div id="hostMediaControls" class="controls-row">
           <button id="btnLiveCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnLiveMic" class="btn btn-secondary" type="button">Mic: Activo</button>
         </div>
@@ -108,14 +117,14 @@
     </section>
 
     <section id="viewEnded" class="panel hidden">
-      <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisión finalizada</h2>
+      <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión cerrada</h2>
       <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Cámara y micrófono liberados correctamente.
+        Recursos liberados y conexión cerrada limpiamente.
       </p>
       <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
     </section>
 
-    <div id="statusLog" class="status-bar">Listo para validar Fase 1 en 2 dispositivos (v1.1.1).</div>
+    <div id="statusLog" class="status-bar">Conectando señalización...</div>
   </main>
 
   <script>
@@ -128,6 +137,13 @@
       ENDED: 'ENDED'
     });
 
+    const RTC_CONFIG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
+
     const stateBadge = document.getElementById('stateBadge');
     const statusLog = document.getElementById('statusLog');
     const viewIdle = document.getElementById('viewIdle');
@@ -135,18 +151,22 @@
     const viewEnded = document.getElementById('viewEnded');
     const previewForm = document.getElementById('previewForm');
     const liveControls = document.getElementById('liveControls');
-    const videoEl = document.getElementById('videoPreview');
+    const hostMediaControls = document.getElementById('hostMediaControls');
+    const videoEl = document.getElementById('videoStage');
     const liveTag = document.getElementById('liveTag');
     const roomTag = document.getElementById('roomTag');
+    const roomsContainer = document.getElementById('roomsContainer');
 
     let currentState = LIVE_STATES.IDLE;
     let localStream = null;
     let facingMode = 'user';
     let micEnabled = true;
-    let roomId = null;
-    let reconnectTimer = null;
-    let reconnectAttempts = 0;
-    const maxReconnectAttempts = 5;
+    let currentRoomId = null;
+    let currentTitle = '';
+    let viewersCount = 0;
+    let ws = null;
+    const hostPeerConnections = new Map();
+    let viewerPc = null;
 
     function setLog(msg) {
       statusLog.textContent = msg;
@@ -158,7 +178,23 @@
       document.getElementById('btnLiveMic').textContent = label;
     }
 
-    function setState(newState, { recovered = false } = {}) {
+    function updateRoomBadge() {
+      if (currentState === LIVE_STATES.PREVIEW) {
+        liveTag.textContent = 'VISTA PREVIA';
+        roomTag.textContent = 'Listo para emitir';
+      } else if (currentState === LIVE_STATES.LIVE_HOST) {
+        liveTag.textContent = 'EN VIVO';
+        roomTag.textContent = `${viewersCount} viendo`;
+      } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
+        liveTag.textContent = 'EN VIVO';
+        roomTag.textContent = `${viewersCount} viendo`;
+      } else if (currentState === LIVE_STATES.RECONNECTING) {
+        liveTag.textContent = 'RECONECTANDO';
+        roomTag.textContent = 'Verificando red';
+      }
+    }
+
+    function setState(newState) {
       currentState = newState;
       stateBadge.textContent = `ESTADO: ${currentState}`;
 
@@ -174,23 +210,19 @@
 
       previewForm.classList.toggle('hidden', currentState !== LIVE_STATES.PREVIEW);
       liveControls.classList.toggle('hidden', currentState === LIVE_STATES.PREVIEW);
+      hostMediaControls.classList.toggle('hidden', currentState !== LIVE_STATES.LIVE_HOST);
 
-      if (currentState === LIVE_STATES.PREVIEW) {
-        liveTag.textContent = 'VISTA PREVIA';
-        roomTag.textContent = 'Configura tu sala';
-      } else if (currentState === LIVE_STATES.LIVE_HOST) {
-        liveTag.textContent = 'EN VIVO • ANFITRIÓN';
-        roomTag.textContent = roomId || 'Sala activa';
-      } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
-        liveTag.textContent = 'EN VIVO • ESPECTADOR';
-        roomTag.textContent = roomId || 'Sala demo';
-      } else if (currentState === LIVE_STATES.RECONNECTING) {
-        liveTag.textContent = 'RECONECTANDO...';
-        roomTag.textContent = 'Verificando red';
-      }
+      updateRoomBadge();
+    }
 
-      if (recovered) {
-        setLog('Conexión restablecida correctamente.');
+    function closePeerConnections() {
+      hostPeerConnections.forEach((pc) => {
+        try { pc.close(); } catch (_) {}
+      });
+      hostPeerConnections.clear();
+      if (viewerPc) {
+        try { viewerPc.close(); } catch (_) {}
+        viewerPc = null;
       }
     }
 
@@ -207,7 +239,7 @@
     async function startLocalMedia() {
       releaseMedia();
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Este navegador o WebView no permite cámara/micrófono aquí.');
+        throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
       }
 
       try {
@@ -220,136 +252,311 @@
       }
 
       localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
+      videoEl.muted = true;
       videoEl.srcObject = localStream;
       await videoEl.play().catch(() => {});
       return localStream;
     }
 
-    async function switchCamera() {
-      if (currentState !== LIVE_STATES.PREVIEW && currentState !== LIVE_STATES.LIVE_HOST) return;
-      facingMode = facingMode === 'user' ? 'environment' : 'user';
-      try {
-        await startLocalMedia();
-        setLog(`Cámara cambiada (${facingMode === 'user' ? 'frontal' : 'trasera'}).`);
-      } catch (err) {
-        setLog(`Aviso al cambiar cámara: ${err.message || err}`);
+    async function syncHostStreamToPeers() {
+      if (!localStream) return;
+      for (const [viewerId, pc] of hostPeerConnections.entries()) {
+        localStream.getTracks().forEach((track) => {
+          const sender = pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
+          if (sender) {
+            sender.replaceTrack(track).catch(() => {});
+          } else {
+            pc.addTrack(track, localStream);
+          }
+        });
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        wsSend({
+          type: 'webrtc-offer',
+          roomId: currentRoomId,
+          viewerId,
+          sdp: pc.localDescription
+        });
       }
     }
 
-    function toggleMic() {
-      micEnabled = !micEnabled;
-      if (localStream) {
-        localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
+    function wsSend(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
       }
-      updateMicLabels();
-      setLog(micEnabled ? 'Micrófono activado.' : 'Micrófono silenciado.');
+    }
+
+    function renderRooms(rooms) {
+      roomsContainer.innerHTML = '';
+      if (!rooms || !rooms.length) {
+        const empty = document.createElement('div');
+        empty.className = 'room-meta';
+        empty.textContent = 'No hay transmisiones activas ahora. Toca "Iniciar Live" desde otro celular.';
+        roomsContainer.appendChild(empty);
+        return;
+      }
+
+      rooms.forEach((room) => {
+        const item = document.createElement('div');
+        item.className = 'room-item';
+
+        const info = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'room-title';
+        title.textContent = `🔴 ${room.title}`;
+
+        const meta = document.createElement('div');
+        meta.className = 'room-meta';
+        meta.textContent = `${room.viewersCount} espectadores`;
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const btn = document.createElement('button');
+        btn.className = 'btn-join';
+        btn.type = 'button';
+        btn.textContent = 'Ver Live';
+        btn.addEventListener('click', () => joinRoom(room.roomId));
+
+        item.appendChild(info);
+        item.appendChild(btn);
+        roomsContainer.appendChild(item);
+      });
+    }
+
+    async function createHostPeerForViewer(viewerId) {
+      if (!localStream || !currentRoomId) return;
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      hostPeerConnections.set(viewerId, pc);
+
+      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          wsSend({
+            type: 'ice-candidate',
+            roomId: currentRoomId,
+            viewerId,
+            candidate: event.candidate
+          });
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      wsSend({
+        type: 'webrtc-offer',
+        roomId: currentRoomId,
+        viewerId,
+        sdp: pc.localDescription
+      });
+    }
+
+    async function handleViewerOffer(roomId, sdp) {
+      if (viewerPc) {
+        try { viewerPc.close(); } catch (_) {}
+      }
+      viewerPc = new RTCPeerConnection(RTC_CONFIG);
+      videoEl.muted = false;
+
+      viewerPc.ontrack = (event) => {
+        if (event.streams && event.streams[0]) {
+          videoEl.srcObject = event.streams[0];
+          videoEl.play().catch(() => {});
+          setLog('Recibiendo transmisión en vivo.');
+        }
+      };
+
+      viewerPc.onicecandidate = (event) => {
+        if (event.candidate) {
+          wsSend({
+            type: 'ice-candidate',
+            roomId,
+            candidate: event.candidate
+          });
+        }
+      };
+
+      await viewerPc.setRemoteDescription(new RTCSessionDescription(sdp));
+      const answer = await viewerPc.createAnswer();
+      await viewerPc.setLocalDescription(answer);
+      wsSend({
+        type: 'webrtc-answer',
+        roomId,
+        sdp: viewerPc.localDescription
+      });
+    }
+
+    function joinRoom(roomId) {
+      releaseMedia();
+      closePeerConnections();
+      currentRoomId = roomId;
+      viewersCount = 1;
+      setState(LIVE_STATES.LIVE_VIEWER);
+      setLog('Conectando a la sala en vivo...');
+      wsSend({ type: 'join-room', roomId });
     }
 
     function endSession(showSummary = true) {
-      clearTimeout(reconnectTimer);
+      if (currentState === LIVE_STATES.LIVE_HOST) {
+        wsSend({ type: 'end-room', roomId: currentRoomId });
+      } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
+        wsSend({ type: 'leave-room', roomId: currentRoomId });
+      }
+      closePeerConnections();
       releaseMedia();
-      roomId = null;
-      reconnectAttempts = 0;
+      currentRoomId = null;
+      currentTitle = '';
+      viewersCount = 0;
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
-      if (showSummary) {
-        setLog('Sala cerrada y cámara/micrófono liberados.');
-      } else {
-        setLog('Listo para validar Fase 1 en 2 dispositivos (v1.1.1).');
+      if (!showSummary) {
+        wsSend({ type: 'get-rooms' });
+        setLog('Listo para iniciar o ver un live.');
       }
     }
 
-    function handleDisconnect() {
-      const targetRole = currentState;
-      setState(LIVE_STATES.RECONNECTING);
-      setLog('Conexión perdida. Intentando reconectar...');
-      clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(() => {
-        if (!navigator.onLine) {
-          reconnectAttempts += 1;
-          if (reconnectAttempts >= maxReconnectAttempts) {
-            setLog('Sin conexión tras varios intentos. Sala cerrada.');
-            endSession(true);
-            return;
-          }
-          handleDisconnect();
+    function connectSocket() {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}`);
+
+      ws.onopen = () => {
+        setLog('Conectado al servidor de salas en vivo.');
+        wsSend({ type: 'get-rooms' });
+      };
+
+      ws.onmessage = async (event) => {
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch (_) {
           return;
         }
-        reconnectAttempts = 0;
-        setState(targetRole, { recovered: true });
-      }, 2500);
+
+        if (msg.type === 'rooms-list') {
+          renderRooms(msg.rooms);
+        } else if (msg.type === 'room-created') {
+          currentRoomId = msg.roomId;
+          setState(LIVE_STATES.LIVE_HOST);
+          setLog(`Transmitiendo: ${msg.title}`);
+        } else if (msg.type === 'room-joined') {
+          currentRoomId = msg.roomId;
+          viewersCount = msg.viewersCount || 1;
+          updateRoomBadge();
+          setLog(`Dentro de "${msg.title}". Esperando señal de video...`);
+        } else if (msg.type === 'room-not-found') {
+          setLog('La transmisión ya terminó o no existe.');
+          endSession(false);
+        } else if (msg.type === 'viewer-joined') {
+          viewersCount = msg.viewersCount || 1;
+          updateRoomBadge();
+          setLog(`Espectador conectado (${viewersCount} viendo).`);
+          await createHostPeerForViewer(msg.viewerId);
+        } else if (msg.type === 'viewer-left') {
+          viewersCount = msg.viewersCount || 0;
+          updateRoomBadge();
+          const pc = hostPeerConnections.get(msg.viewerId);
+          if (pc) {
+            try { pc.close(); } catch (_) {}
+            hostPeerConnections.delete(msg.viewerId);
+          }
+        } else if (msg.type === 'viewers-count') {
+          viewersCount = msg.viewersCount || 1;
+          updateRoomBadge();
+        } else if (msg.type === 'webrtc-offer') {
+          await handleViewerOffer(msg.roomId, msg.sdp);
+        } else if (msg.type === 'webrtc-answer') {
+          const pc = hostPeerConnections.get(msg.viewerId);
+          if (pc && msg.sdp) {
+            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          }
+        } else if (msg.type === 'ice-candidate') {
+          if (currentState === LIVE_STATES.LIVE_HOST && msg.viewerId) {
+            const pc = hostPeerConnections.get(msg.viewerId);
+            if (pc && msg.candidate) {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+            }
+          } else if (currentState === LIVE_STATES.LIVE_VIEWER && viewerPc && msg.candidate) {
+            await viewerPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+          }
+        } else if (msg.type === 'room-ended') {
+          setLog('El anfitrión finalizó la transmisión.');
+          endSession(true);
+        }
+      };
+
+      ws.onclose = () => {
+        if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
+          setState(LIVE_STATES.RECONNECTING);
+          setLog('Reconectando con el servidor...');
+        }
+        setTimeout(connectSocket, 2000);
+      };
     }
-
-    window.addEventListener('offline', () => {
-      if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
-        handleDisconnect();
-      }
-    });
-
-    window.addEventListener('online', () => {
-      if (currentState === LIVE_STATES.RECONNECTING) {
-        clearTimeout(reconnectTimer);
-        reconnectAttempts = 0;
-        setState(LIVE_STATES.LIVE_VIEWER, { recovered: true });
-      }
-    });
-
-    window.addEventListener('beforeunload', releaseMedia);
 
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
       setLog('Solicitando cámara y micrófono...');
       try {
         await startLocalMedia();
         setState(LIVE_STATES.PREVIEW);
-        setLog('Vista previa activa.');
+        setLog('Vista previa lista.');
       } catch (err) {
         releaseMedia();
         setState(LIVE_STATES.IDLE);
-        setLog(`No se pudo abrir vista previa: ${err.message || err}`);
+        setLog(`Error de cámara/micrófono: ${err.message || err}`);
       }
     });
 
-    document.getElementById('btnJoinDemo').addEventListener('click', () => {
-      releaseMedia();
-      roomId = 'sala_demo_01';
-      reconnectAttempts = 0;
-      setState(LIVE_STATES.LIVE_VIEWER);
-      setLog('Conectado como espectador en Sala Demo.');
-    });
+    async function handleSwitchCam() {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      try {
+        await startLocalMedia();
+        if (currentState === LIVE_STATES.LIVE_HOST) {
+          await syncHostStreamToPeers();
+        }
+        setLog(`Cámara cambiada (${facingMode === 'user' ? 'frontal' : 'trasera'}).`);
+      } catch (err) {
+        setLog(`Aviso al cambiar cámara: ${err.message || err}`);
+      }
+    }
 
-    document.getElementById('btnSwitchCam').addEventListener('click', switchCamera);
-    document.getElementById('btnLiveCam').addEventListener('click', switchCamera);
-    document.getElementById('btnToggleMic').addEventListener('click', toggleMic);
-    document.getElementById('btnLiveMic').addEventListener('click', toggleMic);
+    function handleToggleMic() {
+      micEnabled = !micEnabled;
+      if (localStream) {
+        localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
+      }
+      updateMicLabels();
+      setLog(micEnabled ? 'Micrófono activo.' : 'Micrófono silenciado.');
+    }
+
+    document.getElementById('btnSwitchCam').addEventListener('click', handleSwitchCam);
+    document.getElementById('btnLiveCam').addEventListener('click', handleSwitchCam);
+    document.getElementById('btnToggleMic').addEventListener('click', handleToggleMic);
+    document.getElementById('btnLiveMic').addEventListener('click', handleToggleMic);
 
     document.getElementById('btnGoLive').addEventListener('click', async () => {
-      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
+      currentTitle = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
       if (!localStream) {
         try {
           await startLocalMedia();
         } catch (err) {
-          setLog(`No se pudo iniciar transmisión: ${err.message || err}`);
+          setLog(`No se pudo iniciar: ${err.message || err}`);
           return;
         }
       }
-      roomId = `live_${Date.now()}`;
-      reconnectAttempts = 0;
-      setState(LIVE_STATES.LIVE_HOST);
-      setLog(`Transmitiendo: ${title}`);
+      viewersCount = 0;
+      wsSend({ type: 'create-room', title: currentTitle });
     });
 
-    document.getElementById('btnCancelPreview').addEventListener('click', () => {
-      endSession(false);
-    });
-
+    document.getElementById('btnCancelPreview').addEventListener('click', () => endSession(false));
     document.getElementById('btnEndLive').addEventListener('click', () => {
       if (confirm('¿Seguro que deseas salir o finalizar la transmisión?')) {
         endSession(true);
       }
     });
+    document.getElementById('btnBackHome').addEventListener('click', () => endSession(false));
 
-    document.getElementById('btnBackHome').addEventListener('click', () => {
-      endSession(false);
-    });
+    window.addEventListener('beforeunload', () => endSession(false));
+    connectSocket();
   </script>
 </body>
 </html>

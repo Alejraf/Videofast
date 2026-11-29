@@ -1,10 +1,14 @@
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server });
 const PORT = process.env.PORT || 3000;
 
 app.disable('x-powered-by');
@@ -32,12 +36,15 @@ app.use(
   })
 );
 
+const rooms = new Map();
+
 app.get('/health', (_req, res) => {
   res.status(200).json({
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.1.1',
+    version: '1.2.0',
+    activeRooms: rooms.size,
     timestamp: new Date().toISOString()
   });
 });
@@ -47,6 +54,188 @@ app.get('*', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-app.listen(PORT, () => {
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function getRoomList() {
+  return Array.from(rooms.values()).map((r) => ({
+    roomId: r.roomId,
+    title: r.title,
+    viewersCount: r.viewers.size,
+    createdAt: r.createdAt
+  }));
+}
+
+function broadcastRoomList() {
+  const list = getRoomList();
+  wss.clients.forEach((client) => {
+    sendJson(client, { type: 'rooms-list', rooms: list });
+  });
+}
+
+function cleanupClient(ws) {
+  const joinedRoomId = ws.joinedRoomId;
+  const hostingRoomId = ws.hostingRoomId;
+
+  if (hostingRoomId && rooms.has(hostingRoomId)) {
+    const room = rooms.get(hostingRoomId);
+    room.viewers.forEach((viewerWs) => {
+      viewerWs.joinedRoomId = null;
+      sendJson(viewerWs, { type: 'room-ended', roomId: hostingRoomId });
+    });
+    rooms.delete(hostingRoomId);
+    ws.hostingRoomId = null;
+    broadcastRoomList();
+  }
+
+  if (joinedRoomId && rooms.has(joinedRoomId)) {
+    const room = rooms.get(joinedRoomId);
+    room.viewers.delete(ws);
+    if (room.hostWs) {
+      sendJson(room.hostWs, {
+        type: 'viewer-left',
+        viewerId: ws.clientId,
+        viewersCount: room.viewers.size
+      });
+    }
+    room.viewers.forEach((v) => {
+      sendJson(v, { type: 'viewers-count', viewersCount: room.viewers.size });
+    });
+    ws.joinedRoomId = null;
+    broadcastRoomList();
+  }
+}
+
+wss.on('connection', (ws) => {
+  ws.clientId = `u_${Math.random().toString(36).slice(2, 10)}`;
+  sendJson(ws, { type: 'rooms-list', rooms: getRoomList() });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch (_) {
+      return;
+    }
+
+    if (msg.type === 'get-rooms') {
+      sendJson(ws, { type: 'rooms-list', rooms: getRoomList() });
+      return;
+    }
+
+    if (msg.type === 'create-room') {
+      cleanupClient(ws);
+      const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const title = String(msg.title || 'Live en StarVibe').slice(0, 60);
+      rooms.set(roomId, {
+        roomId,
+        title,
+        hostWs: ws,
+        viewers: new Set(),
+        createdAt: Date.now()
+      });
+      ws.hostingRoomId = roomId;
+      sendJson(ws, { type: 'room-created', roomId, title });
+      broadcastRoomList();
+      return;
+    }
+
+    if (msg.type === 'join-room') {
+      const room = rooms.get(msg.roomId);
+      if (!room || !room.hostWs || room.hostWs.readyState !== room.hostWs.OPEN) {
+        sendJson(ws, { type: 'room-not-found', roomId: msg.roomId });
+        return;
+      }
+      cleanupClient(ws);
+      ws.joinedRoomId = room.roomId;
+      room.viewers.add(ws);
+
+      sendJson(ws, {
+        type: 'room-joined',
+        roomId: room.roomId,
+        title: room.title,
+        viewersCount: room.viewers.size
+      });
+
+      sendJson(room.hostWs, {
+        type: 'viewer-joined',
+        viewerId: ws.clientId,
+        viewersCount: room.viewers.size
+      });
+
+      room.viewers.forEach((v) => {
+        sendJson(v, { type: 'viewers-count', viewersCount: room.viewers.size });
+      });
+      broadcastRoomList();
+      return;
+    }
+
+    if (msg.type === 'webrtc-offer') {
+      const room = rooms.get(msg.roomId);
+      if (room && room.hostWs && msg.viewerId) {
+        for (const viewerWs of room.viewers) {
+          if (viewerWs.clientId === msg.viewerId) {
+            sendJson(viewerWs, {
+              type: 'webrtc-offer',
+              roomId: msg.roomId,
+              sdp: msg.sdp
+            });
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'webrtc-answer') {
+      const room = rooms.get(msg.roomId);
+      if (room && room.hostWs) {
+        sendJson(room.hostWs, {
+          type: 'webrtc-answer',
+          roomId: msg.roomId,
+          viewerId: ws.clientId,
+          sdp: msg.sdp
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'ice-candidate') {
+      const room = rooms.get(msg.roomId);
+      if (!room || !msg.candidate) return;
+      if (ws === room.hostWs && msg.viewerId) {
+        for (const viewerWs of room.viewers) {
+          if (viewerWs.clientId === msg.viewerId) {
+            sendJson(viewerWs, {
+              type: 'ice-candidate',
+              roomId: msg.roomId,
+              candidate: msg.candidate
+            });
+            break;
+          }
+        }
+      } else if (room.hostWs) {
+        sendJson(room.hostWs, {
+          type: 'ice-candidate',
+          roomId: msg.roomId,
+          viewerId: ws.clientId,
+          candidate: msg.candidate
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'leave-room' || msg.type === 'end-room') {
+      cleanupClient(ws);
+    }
+  });
+
+  ws.on('close', () => cleanupClient(ws));
+});
+
+server.listen(PORT, () => {
   console.log(`StarVibe Live Server activo en puerto ${PORT}`);
 });
