@@ -64,7 +64,7 @@
       position: relative; width: 100%; aspect-ratio: 9 / 14; max-height: 68dvh;
       background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
     }
-    video { width: 100%; height: 100%; object-fit: cover; }
+    video { width: 100%; height: 100%; object-fit: cover; background: #000; }
     .game-preview-placeholder {
       position: absolute; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 8px; padding: 20px;
@@ -241,7 +241,7 @@
 
     <section id="viewStage" class="panel hidden">
       <div class="video-box">
-        <video id="videoStage" autoplay playsinline></video>
+        <video id="videoStage" autoplay playsinline muted></video>
         <div id="gamePreviewBox" class="game-preview-placeholder hidden">
           <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
           <div id="gamePreviewDesc" class="game-preview-sub">
@@ -397,6 +397,7 @@
         this.lkRoom = null;
         this.hostPeers = new Map();
         this.viewerPc = null;
+        this.isSwitchingCamera = false;
       }
 
       setRoomId(roomId) {
@@ -406,7 +407,7 @@
       setStreamType(type) {
         this.streamType = type === STREAM_TYPES.GAME ? STREAM_TYPES.GAME : STREAM_TYPES.CAMERA;
         if (this.streamType === STREAM_TYPES.GAME) {
-          this.releaseMedia();
+          this.releaseMedia({ keepNativeGame: true });
         }
       }
 
@@ -444,7 +445,8 @@
             String(token || '')
           );
           return true;
-        } catch (_) {
+        } catch (err) {
+          this.onStatus(err?.message || 'No se pudo iniciar la captura nativa.');
           return false;
         }
       }
@@ -457,45 +459,109 @@
         }
       }
 
+      async _attachStreamToVideo(stream) {
+        this.localStream = stream;
+        this.localStream.getAudioTracks().forEach((t) => {
+          t.enabled = this.micEnabled;
+        });
+        if (this.videoEl) {
+          this.videoEl.muted = true;
+          this.videoEl.playsInline = true;
+          this.videoEl.setAttribute('playsinline', '');
+          this.videoEl.setAttribute('webkit-playsinline', '');
+          this.videoEl.srcObject = null;
+          this.videoEl.srcObject = this.localStream;
+          await new Promise((resolve) => {
+            if (!this.videoEl || this.videoEl.readyState >= 1) return resolve();
+            const onReady = () => {
+              this.videoEl?.removeEventListener('loadedmetadata', onReady);
+              resolve();
+            };
+            this.videoEl.addEventListener('loadedmetadata', onReady);
+            setTimeout(resolve, 600);
+          });
+          try {
+            await this.videoEl.play();
+          } catch (_) {
+            setTimeout(() => {
+              this.videoEl?.play().catch(() => {});
+            }, 120);
+          }
+        }
+        return this.localStream;
+      }
+
       async startPreview() {
-        this.releaseMedia();
         if (this.streamType === STREAM_TYPES.GAME) {
+          this.releaseMedia({ keepNativeGame: true });
           if (this.videoEl) {
             this.videoEl.srcObject = null;
           }
           return null;
         }
+
         this.requestNativeMediaPermsIfNeeded();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('La cámara o micrófono no están disponibles en este dispositivo.');
         }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: this.facingMode },
-            width: { ideal: 1280, max: 1920 },
-            height: { ideal: 720, max: 1080 },
-            frameRate: { ideal: 30, max: 30 }
+
+        this.releaseMedia({ keepNativeGame: false });
+
+        const preferredFacing = this.facingMode === 'environment' ? 'environment' : 'user';
+        const attempts = [
+          {
+            video: {
+              facingMode: { ideal: preferredFacing },
+              width: { ideal: 1280, max: 1920 },
+              height: { ideal: 720, max: 1080 },
+              frameRate: { ideal: 30, max: 30 }
+            },
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            }
           },
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
+          {
+            video: {
+              facingMode: preferredFacing
+            },
+            audio: true
+          },
+          {
+            video: true,
+            audio: false
           }
-        });
-        this.localStream = stream;
-        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
-        if (this.videoEl) {
-          this.videoEl.muted = true;
-          this.videoEl.srcObject = this.localStream;
-          await this.videoEl.play().catch(() => {});
+        ];
+
+        let lastError = null;
+        for (const constraints of attempts) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            const hasVideo = stream.getVideoTracks().some((t) => t.readyState === 'live' || t.enabled);
+            if (!hasVideo) {
+              stream.getTracks().forEach((t) => t.stop());
+              lastError = new Error('No se detectó señal de video en la cámara.');
+              continue;
+            }
+            return await this._attachStreamToVideo(stream);
+          } catch (err) {
+            lastError = err;
+          }
         }
-        return this.localStream;
+
+        throw lastError || new Error('No se pudo iniciar la cámara.');
       }
 
       async switchCamera() {
-        if (this.streamType !== STREAM_TYPES.CAMERA) return null;
-        this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-        return this.startPreview();
+        if (this.streamType !== STREAM_TYPES.CAMERA || this.isSwitchingCamera) return null;
+        this.isSwitchingCamera = true;
+        try {
+          this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+          return await this.startPreview();
+        } finally {
+          this.isSwitchingCamera = false;
+        }
       }
 
       toggleMic() {
@@ -511,12 +577,18 @@
         return this.micEnabled;
       }
 
-      releaseMedia() {
+      releaseMedia({ keepNativeGame = false } = {}) {
         if (this.localStream) {
           this.localStream.getTracks().forEach((track) => {
             try { track.stop(); } catch (_) {}
           });
           this.localStream = null;
+        }
+        if (this.videoEl && this.videoEl.srcObject) {
+          try {
+            this.videoEl.pause();
+            this.videoEl.srcObject = null;
+          } catch (_) {}
         }
         this.hostPeers.forEach((pc) => {
           try { pc.close(); } catch (_) {}
@@ -529,6 +601,9 @@
         if (this.lkRoom) {
           try { this.lkRoom.disconnect(); } catch (_) {}
           this.lkRoom = null;
+        }
+        if (!keepNativeGame) {
+          this.stopNativeGameCapture();
         }
         this.sfuActive = false;
       }
@@ -907,8 +982,7 @@
         const reasonText = msg.type === 'room-banned'
           ? 'Saliste o fuiste expulsado de la sala.'
           : 'La transmisión finalizó o ya no está disponible.';
-        media.releaseMedia();
-        media.stopNativeGameCapture();
+        media.releaseMedia({ keepNativeGame: false });
         currentRoomId = null;
         els.endedSummary.textContent = reasonText;
         setAppState(LIVE_STATES.ENDED);
@@ -953,6 +1027,17 @@
         fetchRoomsFallback();
       });
     }
+
+    window.StarVibeOnNativeMediaReady = async () => {
+      if (appState === LIVE_STATES.PREVIEW && streamMode === STREAM_TYPES.CAMERA) {
+        try {
+          await media.startPreview();
+          setStatus('Cámara lista.');
+        } catch (err) {
+          setStatus(err.message || 'No se pudo activar la cámara.');
+        }
+      }
+    };
 
     els.btnTopupCoins.addEventListener('click', () => {
       if (!sendWs({ type: 'topup-test-coins' })) {
@@ -1067,7 +1152,7 @@
     });
 
     els.btnCancelPreview.addEventListener('click', () => {
-      media.releaseMedia();
+      media.releaseMedia({ keepNativeGame: false });
       setAppState(LIVE_STATES.IDLE);
       setStatus('Vista previa cancelada.');
       sendWs({ type: 'get-rooms' });
@@ -1075,8 +1160,7 @@
 
     els.btnEndLive.addEventListener('click', () => {
       sendWs({ type: isHostRoom ? 'end-room' : 'leave-room', roomId: currentRoomId });
-      media.releaseMedia();
-      media.stopNativeGameCapture();
+      media.releaseMedia({ keepNativeGame: false });
       currentRoomId = null;
       isHostRoom = false;
       els.endedSummary.textContent = 'Cámara, micrófono y sala cerrados correctamente.';
