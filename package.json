@@ -1,12 +1,16 @@
 {
-  "name": "starvibe-live-app",
-  "version": "12.3.0",
-  "main": "server.js",
+  "name": "starvibe-live",
+  "version": "1.1.0",
+  "type": "module",
+  "description": "StarVibe - Plataforma dedicada exclusivamente a transmisiones en vivo",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node src/server.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "socket.io": "^4.7.5"
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }
