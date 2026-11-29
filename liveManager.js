@@ -20,10 +20,10 @@ export const STREAM_MODES = Object.freeze({
 export class StarVibeLiveManager {
   constructor({ onStateChange, onError, onStatsUpdate } = {}) {
     this.state = LIVE_STATES.IDLE;
-    this.streamType = STREAM_MODES.CAMERA; // 'camera' | 'game'
+    this.streamType = STREAM_MODES.CAMERA;
     this.gameName = '';
     this.localStream = null;
-    this.facingMode = 'user'; // 'user' | 'environment'
+    this.facingMode = 'user';
     this.micEnabled = true;
     this.roomId = null;
     this.reconnectTimer = null;
@@ -300,4 +300,4 @@ export class StarVibeLiveManager {
     this.reconnectAttempts = 0;
     this.setState(targetRole, { roomId: this.roomId, recovered: true });
   }
-  }
+}
