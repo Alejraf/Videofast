@@ -12,9 +12,16 @@ export const LIVE_STATES = Object.freeze({
   ENDED: 'ENDED'
 });
 
+export const STREAM_MODES = Object.freeze({
+  CAMERA: 'camera',
+  GAME: 'game'
+});
+
 export class StarVibeLiveManager {
   constructor({ onStateChange, onError, onStatsUpdate } = {}) {
     this.state = LIVE_STATES.IDLE;
+    this.streamType = STREAM_MODES.CAMERA; // 'camera' | 'game'
+    this.gameName = '';
     this.localStream = null;
     this.facingMode = 'user'; // 'user' | 'environment'
     this.micEnabled = true;
@@ -30,22 +37,74 @@ export class StarVibeLiveManager {
     this._bindNetworkAndVisibility();
   }
 
+  hasNativeGameBridge() {
+    return Boolean(
+      typeof window !== 'undefined' &&
+      window.StarVibeNative &&
+      typeof window.StarVibeNative.startGameLive === 'function'
+    );
+  }
+
   setState(newState, payload = {}) {
     if (this.state === newState) return;
     const prev = this.state;
     this.state = newState;
-    this.onStateChange({ prev, current: newState, ...payload });
+    this.onStateChange({
+      prev,
+      current: newState,
+      streamType: this.streamType,
+      gameName: this.gameName,
+      ...payload
+    });
   }
 
-  async enterPreview() {
+  async setStreamMode(mode, gameName = '') {
+    const nextMode = mode === STREAM_MODES.GAME ? STREAM_MODES.GAME : STREAM_MODES.CAMERA;
+    this.streamType = nextMode;
+    this.gameName = nextMode === STREAM_MODES.GAME ? String(gameName || '').trim().slice(0, 40) : '';
+
+    if (nextMode === STREAM_MODES.GAME) {
+      this._releaseMedia();
+      if (this.state === LIVE_STATES.IDLE || this.state === LIVE_STATES.PREVIEW) {
+        this.setState(LIVE_STATES.PREVIEW, {
+          facingMode: this.facingMode,
+          micEnabled: this.micEnabled
+        });
+      }
+      this.onStatsUpdate({ streamType: this.streamType, gameName: this.gameName });
+      return null;
+    }
+
+    if (this.state === LIVE_STATES.PREVIEW || this.state === LIVE_STATES.LIVE_HOST) {
+      return this._startLocalMedia();
+    }
+    this.onStatsUpdate({ streamType: this.streamType, gameName: this.gameName });
+    return this.localStream;
+  }
+
+  async enterPreview({ streamType = this.streamType, gameName = this.gameName } = {}) {
+    this.streamType = streamType === STREAM_MODES.GAME ? STREAM_MODES.GAME : STREAM_MODES.CAMERA;
+    this.gameName = this.streamType === STREAM_MODES.GAME ? String(gameName || '').trim().slice(0, 40) : '';
+
     try {
-      await this._startLocalMedia();
-      this.setState(LIVE_STATES.PREVIEW, { facingMode: this.facingMode, micEnabled: this.micEnabled });
+      if (this.streamType === STREAM_MODES.CAMERA) {
+        await this._startLocalMedia();
+      } else {
+        this._releaseMedia();
+      }
+      this.setState(LIVE_STATES.PREVIEW, {
+        facingMode: this.facingMode,
+        micEnabled: this.micEnabled
+      });
       return this.localStream;
     } catch (err) {
       this._releaseMedia();
       this.setState(LIVE_STATES.IDLE);
-      this.onError({ code: 'MEDIA_PERMISSION_DENIED', message: 'No se pudo acceder a cámara o micrófono.', raw: err });
+      this.onError({
+        code: 'MEDIA_PERMISSION_DENIED',
+        message: 'No se pudo acceder a cámara o micrófono.',
+        raw: err
+      });
       throw err;
     }
   }
@@ -71,10 +130,12 @@ export class StarVibeLiveManager {
     this.localStream.getAudioTracks().forEach((t) => {
       t.enabled = this.micEnabled;
     });
+    this.onStatsUpdate({ streamType: this.streamType, facingMode: this.facingMode });
     return this.localStream;
   }
 
   async switchCamera() {
+    if (this.streamType !== STREAM_MODES.CAMERA) return null;
     if (this.state !== LIVE_STATES.PREVIEW && this.state !== LIVE_STATES.LIVE_HOST) return null;
     this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
     await this._startLocalMedia();
@@ -89,18 +150,63 @@ export class StarVibeLiveManager {
         track.enabled = this.micEnabled;
       });
     }
+    if (
+      typeof window !== 'undefined' &&
+      window.StarVibeNative &&
+      typeof window.StarVibeNative.setMicEnabled === 'function'
+    ) {
+      window.StarVibeNative.setMicEnabled(this.micEnabled);
+    }
     this.onStatsUpdate({ micEnabled: this.micEnabled });
     return this.micEnabled;
   }
 
-  async startBroadcast({ roomId, title = 'En vivo en StarVibe' } = {}) {
-    if (!this.localStream) {
-      await this.enterPreview();
-    }
+  async startBroadcast({
+    roomId,
+    title = 'En vivo en StarVibe',
+    streamType = this.streamType,
+    gameName = this.gameName,
+    livekitUrl = '',
+    token = ''
+  } = {}) {
+    this.streamType = streamType === STREAM_MODES.GAME ? STREAM_MODES.GAME : STREAM_MODES.CAMERA;
+    this.gameName = this.streamType === STREAM_MODES.GAME ? String(gameName || '').trim().slice(0, 40) : '';
     this.roomId = roomId || `live_${Date.now()}`;
     this.reconnectAttempts = 0;
-    this.setState(LIVE_STATES.LIVE_HOST, { roomId: this.roomId, title });
-    return { roomId: this.roomId, stream: this.localStream };
+
+    if (this.streamType === STREAM_MODES.GAME) {
+      this._releaseMedia();
+      if (this.hasNativeGameBridge()) {
+        window.StarVibeNative.startGameLive(
+          String(this.roomId),
+          String(livekitUrl || ''),
+          String(token || '')
+        );
+      } else {
+        this.onError({
+          code: 'NATIVE_GAME_BRIDGE_MISSING',
+          message: 'Usa la app nativa de StarVibe para transmitir la pantalla del juego.'
+        });
+      }
+      this.setState(LIVE_STATES.LIVE_HOST, {
+        roomId: this.roomId,
+        title,
+        streamType: this.streamType,
+        gameName: this.gameName
+      });
+      return { roomId: this.roomId, stream: null, streamType: this.streamType };
+    }
+
+    if (!this.localStream) {
+      await this.enterPreview({ streamType: STREAM_MODES.CAMERA });
+    }
+    this.setState(LIVE_STATES.LIVE_HOST, {
+      roomId: this.roomId,
+      title,
+      streamType: this.streamType,
+      gameName: ''
+    });
+    return { roomId: this.roomId, stream: this.localStream, streamType: this.streamType };
   }
 
   joinAsViewer({ roomId }) {
@@ -113,6 +219,15 @@ export class StarVibeLiveManager {
   endSession({ showSummary = true } = {}) {
     clearTimeout(this.reconnectTimer);
     this._releaseMedia();
+    if (
+      typeof window !== 'undefined' &&
+      window.StarVibeNative &&
+      typeof window.StarVibeNative.stopGameLive === 'function'
+    ) {
+      try {
+        window.StarVibeNative.stopGameLive();
+      } catch (_) {}
+    }
     const closedRoomId = this.roomId;
     this.roomId = null;
     this.reconnectAttempts = 0;
@@ -185,4 +300,4 @@ export class StarVibeLiveManager {
     this.reconnectAttempts = 0;
     this.setState(targetRole, { roomId: this.roomId, recovered: true });
   }
-}
+  }
