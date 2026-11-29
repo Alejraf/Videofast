@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
+import { RoomStore, sanitizeText } from './roomStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -10,6 +11,8 @@ const app = express();
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 const PORT = process.env.PORT || 3000;
+
+const store = new RoomStore();
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
@@ -36,15 +39,13 @@ app.use(
   })
 );
 
-const rooms = new Map();
-
 app.get('/health', (_req, res) => {
   res.status(200).json({
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.3.1',
-    activeRooms: rooms.size,
+    version: '1.4.0',
+    activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
 });
@@ -61,61 +62,36 @@ function sendJson(ws, payload) {
 }
 
 function broadcastToRoom(room, payload) {
+  if (!room) return;
   sendJson(room.hostWs, payload);
   room.viewers.forEach((viewerWs) => sendJson(viewerWs, payload));
 }
 
-function getRoomList() {
-  return Array.from(rooms.values()).map((r) => ({
-    roomId: r.roomId,
-    title: r.title,
-    hostName: r.hostName,
-    viewersCount: r.viewers.size,
-    createdAt: r.createdAt
-  }));
-}
-
 function broadcastRoomList() {
-  const list = getRoomList();
+  const list = store.listPublicRooms();
   wss.clients.forEach((client) => {
     sendJson(client, { type: 'rooms-list', rooms: list });
   });
 }
 
-function sanitizeText(str, maxLen = 140) {
-  return String(str || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
-}
-
-function cleanupClient(ws) {
-  const joinedRoomId = ws.joinedRoomId;
-  const hostingRoomId = ws.hostingRoomId;
-
-  if (hostingRoomId && rooms.has(hostingRoomId)) {
-    const room = rooms.get(hostingRoomId);
-    room.viewers.forEach((viewerWs) => {
-      viewerWs.joinedRoomId = null;
-      sendJson(viewerWs, { type: 'room-ended', roomId: hostingRoomId });
-    });
-    rooms.delete(hostingRoomId);
-    ws.hostingRoomId = null;
-    broadcastRoomList();
-  }
-
-  if (joinedRoomId && rooms.has(joinedRoomId)) {
-    const room = rooms.get(joinedRoomId);
-    room.viewers.delete(ws.clientId);
-    if (room.hostWs) {
-      sendJson(room.hostWs, {
-        type: 'viewer-left',
-        viewerId: ws.clientId,
-        viewersCount: room.viewers.size
+function handleStoreEvents(events) {
+  for (const ev of events) {
+    if (ev.type === 'room-ended') {
+      ev.viewers.forEach((viewerWs) => {
+        sendJson(viewerWs, { type: 'room-ended', roomId: ev.roomId });
       });
+    } else if (ev.type === 'viewer-left') {
+      sendJson(ev.room.hostWs, {
+        type: 'viewer-left',
+        viewerId: ev.viewerId,
+        viewersCount: ev.viewersCount
+      });
+      ev.room.viewers.forEach((v) => {
+        sendJson(v, { type: 'viewers-count', viewersCount: ev.viewersCount });
+      });
+    } else if (ev.type === 'rooms-changed') {
+      broadcastRoomList();
     }
-    room.viewers.forEach((v) => {
-      sendJson(v, { type: 'viewers-count', viewersCount: room.viewers.size });
-    });
-    ws.joinedRoomId = null;
-    broadcastRoomList();
   }
 }
 
@@ -125,7 +101,7 @@ wss.on('connection', (ws) => {
   ws.lastChatAt = 0;
 
   sendJson(ws, { type: 'welcome', clientId: ws.clientId, displayName: ws.displayName });
-  sendJson(ws, { type: 'rooms-list', rooms: getRoomList() });
+  sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
 
   ws.on('message', (raw) => {
     let msg;
@@ -141,61 +117,53 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'get-rooms') {
-      sendJson(ws, { type: 'rooms-list', rooms: getRoomList() });
+      sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
       return;
     }
 
     if (msg.type === 'create-room') {
-      cleanupClient(ws);
-      const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const title = sanitizeText(msg.title, 60) || 'Live en StarVibe';
-      const hostName = sanitizeText(msg.hostName, 24) || ws.displayName;
-      ws.displayName = hostName;
-
-      rooms.set(roomId, {
-        roomId,
-        title,
-        hostName,
+      handleStoreEvents(store.removeClientFromRoom(ws));
+      const room = store.createRoom({
         hostWs: ws,
-        viewers: new Map(),
-        bannedIds: new Set(),
-        createdAt: Date.now()
+        title: msg.title,
+        hostName: msg.hostName
       });
-      ws.hostingRoomId = roomId;
-      sendJson(ws, { type: 'room-created', roomId, title, hostName });
+      sendJson(ws, {
+        type: 'room-created',
+        roomId: room.roomId,
+        title: room.title,
+        hostName: room.hostName
+      });
       broadcastRoomList();
       return;
     }
 
     if (msg.type === 'join-room') {
-      const room = rooms.get(msg.roomId);
-      if (!room || !room.hostWs || room.hostWs.readyState !== room.hostWs.OPEN) {
-        sendJson(ws, { type: 'room-not-found', roomId: msg.roomId });
+      handleStoreEvents(store.removeClientFromRoom(ws));
+      const res = store.joinRoom(msg.roomId, ws, msg.viewerName);
+      if (!res.ok) {
+        sendJson(ws, {
+          type: res.reason === 'banned' ? 'room-banned' : 'room-not-found',
+          roomId: msg.roomId
+        });
         return;
       }
-      if (room.bannedIds.has(ws.clientId)) {
-        sendJson(ws, { type: 'room-banned', roomId: msg.roomId });
-        return;
-      }
-      cleanupClient(ws);
-      const viewerName = sanitizeText(msg.viewerName, 24) || ws.displayName;
-      ws.displayName = viewerName;
-      ws.joinedRoomId = room.roomId;
-      room.viewers.set(ws.clientId, ws);
 
+      const { room, viewerName, viewersCount } = res;
       sendJson(ws, {
         type: 'room-joined',
         roomId: room.roomId,
         title: room.title,
         hostName: room.hostName,
-        viewersCount: room.viewers.size
+        viewersCount,
+        likesCount: room.likesCount
       });
 
       sendJson(room.hostWs, {
         type: 'viewer-joined',
         viewerId: ws.clientId,
         viewerName,
-        viewersCount: room.viewers.size
+        viewersCount
       });
 
       broadcastToRoom(room, {
@@ -204,15 +172,14 @@ wss.on('connection', (ws) => {
       });
 
       room.viewers.forEach((v) => {
-        sendJson(v, { type: 'viewers-count', viewersCount: room.viewers.size });
+        sendJson(v, { type: 'viewers-count', viewersCount });
       });
       broadcastRoomList();
       return;
     }
 
     if (msg.type === 'chat-message') {
-      const targetRoomId = ws.hostingRoomId || ws.joinedRoomId;
-      const room = targetRoomId ? rooms.get(targetRoomId) : null;
+      const room = store.getRoom(ws.hostingRoomId || ws.joinedRoomId);
       if (!room) return;
 
       const now = Date.now();
@@ -234,33 +201,35 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'send-like') {
-      const targetRoomId = ws.joinedRoomId;
-      const room = targetRoomId ? rooms.get(targetRoomId) : null;
+      const room = store.getRoom(ws.joinedRoomId);
       if (!room || ws === room.hostWs) return;
+      const likesCount = store.incrementLike(room);
       broadcastToRoom(room, {
         type: 'room-like',
-        senderName: ws.displayName
+        senderName: ws.displayName,
+        likesCount
       });
       return;
     }
 
     if (msg.type === 'kick-viewer') {
-      const room = ws.hostingRoomId ? rooms.get(ws.hostingRoomId) : null;
+      const room = store.getRoom(ws.hostingRoomId);
       if (!room || ws !== room.hostWs || !msg.targetId) return;
-      const targetWs = room.viewers.get(msg.targetId);
-      room.bannedIds.add(msg.targetId);
-      if (targetWs) {
-        room.viewers.delete(msg.targetId);
-        targetWs.joinedRoomId = null;
-        sendJson(targetWs, { type: 'room-banned', roomId: room.roomId });
+      const kicked = store.kickViewer(room, msg.targetId);
+      if (kicked && kicked.targetWs) {
+        sendJson(kicked.targetWs, { type: 'room-banned', roomId: room.roomId });
       }
-      broadcastToRoom(room, { type: 'viewers-count', viewersCount: room.viewers.size });
+      broadcastToRoom(room, {
+        type: 'viewers-count',
+        viewersCount: room.viewers.size
+      });
       broadcastRoomList();
       return;
     }
 
+    // Capa de transporte media (intercambiable por SFU sin tocar salas/chat)
     if (msg.type === 'webrtc-offer') {
-      const room = rooms.get(msg.roomId);
+      const room = store.getRoom(msg.roomId);
       if (room && room.hostWs && msg.viewerId) {
         const viewerWs = room.viewers.get(msg.viewerId);
         if (viewerWs) {
@@ -275,7 +244,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'webrtc-answer') {
-      const room = rooms.get(msg.roomId);
+      const room = store.getRoom(msg.roomId);
       if (room && room.hostWs) {
         sendJson(room.hostWs, {
           type: 'webrtc-answer',
@@ -288,7 +257,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'ice-candidate') {
-      const room = rooms.get(msg.roomId);
+      const room = store.getRoom(msg.roomId);
       if (!room || !msg.candidate) return;
       if (ws === room.hostWs && msg.viewerId) {
         const viewerWs = room.viewers.get(msg.viewerId);
@@ -311,11 +280,11 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'leave-room' || msg.type === 'end-room') {
-      cleanupClient(ws);
+      handleStoreEvents(store.removeClientFromRoom(ws));
     }
   });
 
-  ws.on('close', () => cleanupClient(ws));
+  ws.on('close', () => handleStoreEvents(store.removeClientFromRoom(ws)));
 });
 
 server.listen(PORT, () => {

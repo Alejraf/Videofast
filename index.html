@@ -61,7 +61,6 @@
       background: #000000b5; color: #fff; font-size: 0.76rem; padding: 4px 10px; border-radius: 999px;
     }
 
-    /* Efecto flotante de corazones */
     .hearts-layer {
       position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4;
     }
@@ -131,7 +130,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
-        Baja latencia + Chat en vivo + Efecto de corazones (v1.3.1).
+        Arquitectura modular lista para escalar a SFU y base de datos (v1.4.0).
       </p>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
@@ -202,13 +201,221 @@
       ENDED: 'ENDED'
     });
 
-    const RTC_CONFIG = {
-      iceCandidatePoolSize: 4,
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' }
-      ]
-    };
+    /**
+     * MediaAdapter: encapsula el transporte de video/audio.
+     * Hoy usa WebRTC P2P con STUN; a futuro puede intercambiarse por un SDK SFU (LiveKit/Agora)
+     * sin modificar el chat, los corazones ni la moderación.
+     */
+    class WebRtcMediaAdapter {
+      constructor({ videoEl, sendSignal, onRemoteStream }) {
+        this.videoEl = videoEl;
+        this.sendSignal = sendSignal;
+        this.onRemoteStream = onRemoteStream;
+        this.localStream = null;
+        this.facingMode = 'user';
+        this.micEnabled = true;
+        this.roomId = null;
+        this.hostPeers = new Map();
+        this.viewerPc = null;
+        this.rtcConfig = {
+          iceCandidatePoolSize: 4,
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+          ]
+        };
+      }
+
+      setRoomId(roomId) {
+        this.roomId = roomId;
+      }
+
+      async startPreview() {
+        this.releaseMedia();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
+        }
+        try {
+          this.localStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: this.facingMode },
+              width: { ideal: 480, max: 640 },
+              height: { ideal: 270, max: 360 },
+              frameRate: { ideal: 24, max: 30 }
+            },
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            }
+          });
+        } catch (_) {
+          this.localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        }
+        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        this.videoEl.muted = true;
+        this.videoEl.playsInline = true;
+        this.videoEl.srcObject = this.localStream;
+        await this.videoEl.play().catch(() => {});
+        return this.localStream;
+      }
+
+      async switchCamera() {
+        this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+        await this.startPreview();
+        if (this.roomId && this.hostPeers.size > 0) {
+          for (const [viewerId, pc] of this.hostPeers.entries()) {
+            this.localStream.getTracks().forEach((track) => {
+              const sender = pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
+              if (sender) sender.replaceTrack(track).catch(() => {});
+              else pc.addTrack(track, this.localStream);
+            });
+            this._limitBitrate(pc);
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            this.sendSignal({
+              type: 'webrtc-offer',
+              roomId: this.roomId,
+              viewerId,
+              sdp: pc.localDescription
+            });
+          }
+        }
+        return this.facingMode;
+      }
+
+      toggleMic() {
+        this.micEnabled = !this.micEnabled;
+        if (this.localStream) {
+          this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        }
+        return this.micEnabled;
+      }
+
+      _limitBitrate(pc) {
+        pc.getSenders().forEach((sender) => {
+          if (sender.track && sender.track.kind === 'video') {
+            const params = sender.getParameters();
+            if (!params.encodings) params.encodings = [{}];
+            params.encodings[0].maxBitrate = 550000;
+            params.encodings[0].maxFramerate = 24;
+            sender.setParameters(params).catch(() => {});
+          }
+        });
+      }
+
+      async publishToViewer(viewerId) {
+        if (!this.localStream || !this.roomId) return;
+        const pc = new RTCPeerConnection(this.rtcConfig);
+        this.hostPeers.set(viewerId, pc);
+        this.localStream.getTracks().forEach((track) => pc.addTrack(track, this.localStream));
+        this._limitBitrate(pc);
+
+        pc.onicecandidate = (event) => {
+          if (event.candidate) {
+            this.sendSignal({
+              type: 'ice-candidate',
+              roomId: this.roomId,
+              viewerId,
+              candidate: event.candidate
+            });
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        this.sendSignal({
+          type: 'webrtc-offer',
+          roomId: this.roomId,
+          viewerId,
+          sdp: pc.localDescription
+        });
+      }
+
+      removeViewer(viewerId) {
+        const pc = this.hostPeers.get(viewerId);
+        if (pc) {
+          try { pc.close(); } catch (_) {}
+          this.hostPeers.delete(viewerId);
+        }
+      }
+
+      async handleOffer(roomId, sdp) {
+        if (this.viewerPc) {
+          try { this.viewerPc.close(); } catch (_) {}
+        }
+        this.viewerPc = new RTCPeerConnection(this.rtcConfig);
+        this.videoEl.muted = false;
+        this.videoEl.playsInline = true;
+
+        this.viewerPc.ontrack = (event) => {
+          if (event.streams && event.streams[0]) {
+            this.videoEl.srcObject = event.streams[0];
+            this.videoEl.play().catch(() => {});
+            if (this.onRemoteStream) this.onRemoteStream(event.streams[0]);
+          }
+        };
+
+        this.viewerPc.onicecandidate = (event) => {
+          if (event.candidate) {
+            this.sendSignal({
+              type: 'ice-candidate',
+              roomId,
+              candidate: event.candidate
+            });
+          }
+        };
+
+        await this.viewerPc.setRemoteDescription(new RTCSessionDescription(sdp));
+        const answer = await this.viewerPc.createAnswer();
+        await this.viewerPc.setLocalDescription(answer);
+        this.sendSignal({
+          type: 'webrtc-answer',
+          roomId,
+          sdp: this.viewerPc.localDescription
+        });
+      }
+
+      async handleAnswer(viewerId, sdp) {
+        const pc = this.hostPeers.get(viewerId);
+        if (pc && sdp) {
+          await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        }
+      }
+
+      async handleIceCandidate({ viewerId, candidate, isHost }) {
+        if (!candidate) return;
+        if (isHost && viewerId) {
+          const pc = this.hostPeers.get(viewerId);
+          if (pc) await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        } else if (!isHost && this.viewerPc) {
+          await this.viewerPc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
+        }
+      }
+
+      releaseMedia() {
+        if (this.localStream) {
+          this.localStream.getTracks().forEach((track) => {
+            try { track.stop(); } catch (_) {}
+          });
+          this.localStream = null;
+        }
+        this.videoEl.srcObject = null;
+      }
+
+      destroy() {
+        this.hostPeers.forEach((pc) => {
+          try { pc.close(); } catch (_) {}
+        });
+        this.hostPeers.clear();
+        if (this.viewerPc) {
+          try { this.viewerPc.close(); } catch (_) {}
+          this.viewerPc = null;
+        }
+        this.releaseMedia();
+        this.roomId = null;
+      }
+    }
 
     const stateBadge = document.getElementById('stateBadge');
     const statusLog = document.getElementById('statusLog');
@@ -228,17 +435,24 @@
     const roomsContainer = document.getElementById('roomsContainer');
 
     let currentState = LIVE_STATES.IDLE;
-    let localStream = null;
-    let facingMode = 'user';
-    let micEnabled = true;
     let currentRoomId = null;
     let viewersCount = 0;
     let likesCount = 0;
     let myClientId = null;
     let ws = null;
     let pingTimer = null;
-    const hostPeerConnections = new Map();
-    let viewerPc = null;
+
+    function wsSend(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    }
+
+    const media = new WebRtcMediaAdapter({
+      videoEl,
+      sendSignal: wsSend,
+      onRemoteStream: () => setLog('En vivo.')
+    });
 
     function setLog(msg) {
       statusLog.textContent = msg;
@@ -248,8 +462,8 @@
       return document.getElementById('inputNickname').value.trim().slice(0, 24);
     }
 
-    function updateMicLabels() {
-      const label = micEnabled ? 'Mic: Activo' : 'Mic: Silenciado';
+    function updateMicLabels(enabled) {
+      const label = enabled ? 'Mic: Activo' : 'Mic: Silenciado';
       document.getElementById('btnToggleMic').textContent = label;
       document.getElementById('btnLiveMic').textContent = label;
     }
@@ -344,100 +558,6 @@
       updateRoomBadge();
     }
 
-    function closePeerConnections() {
-      hostPeerConnections.forEach((pc) => {
-        try { pc.close(); } catch (_) {}
-      });
-      hostPeerConnections.clear();
-      if (viewerPc) {
-        try { viewerPc.close(); } catch (_) {}
-        viewerPc = null;
-      }
-    }
-
-    function releaseMedia() {
-      if (localStream) {
-        localStream.getTracks().forEach((track) => {
-          try { track.stop(); } catch (_) {}
-        });
-        localStream = null;
-      }
-      videoEl.srcObject = null;
-    }
-
-    async function startLocalMedia() {
-      releaseMedia();
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
-      }
-
-      try {
-        localStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 480, max: 640 },
-            height: { ideal: 270, max: 360 },
-            frameRate: { ideal: 24, max: 30 }
-          },
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }
-        });
-      } catch (_) {
-        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      }
-
-      localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
-      videoEl.muted = true;
-      videoEl.playsInline = true;
-      videoEl.srcObject = localStream;
-      await videoEl.play().catch(() => {});
-      return localStream;
-    }
-
-    function limitBitrate(pc) {
-      pc.getSenders().forEach((sender) => {
-        if (sender.track && sender.track.kind === 'video') {
-          const params = sender.getParameters();
-          if (!params.encodings) params.encodings = [{}];
-          params.encodings[0].maxBitrate = 550000;
-          params.encodings[0].maxFramerate = 24;
-          sender.setParameters(params).catch(() => {});
-        }
-      });
-    }
-
-    async function syncHostStreamToPeers() {
-      if (!localStream) return;
-      for (const [viewerId, pc] of hostPeerConnections.entries()) {
-        localStream.getTracks().forEach((track) => {
-          const sender = pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
-          if (sender) {
-            sender.replaceTrack(track).catch(() => {});
-          } else {
-            pc.addTrack(track, localStream);
-          }
-        });
-        limitBitrate(pc);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        wsSend({
-          type: 'webrtc-offer',
-          roomId: currentRoomId,
-          viewerId,
-          sdp: pc.localDescription
-        });
-      }
-    }
-
-    function wsSend(payload) {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
-      }
-    }
-
     function renderRooms(rooms) {
       roomsContainer.innerHTML = '';
       if (!rooms || !rooms.length) {
@@ -476,74 +596,9 @@
       });
     }
 
-    async function createHostPeerForViewer(viewerId) {
-      if (!localStream || !currentRoomId) return;
-      const pc = new RTCPeerConnection(RTC_CONFIG);
-      hostPeerConnections.set(viewerId, pc);
-
-      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
-      limitBitrate(pc);
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          wsSend({
-            type: 'ice-candidate',
-            roomId: currentRoomId,
-            viewerId,
-            candidate: event.candidate
-          });
-        }
-      };
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      wsSend({
-        type: 'webrtc-offer',
-        roomId: currentRoomId,
-        viewerId,
-        sdp: pc.localDescription
-      });
-    }
-
-    async function handleViewerOffer(roomId, sdp) {
-      if (viewerPc) {
-        try { viewerPc.close(); } catch (_) {}
-      }
-      viewerPc = new RTCPeerConnection(RTC_CONFIG);
-      videoEl.muted = false;
-      videoEl.playsInline = true;
-
-      viewerPc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          videoEl.srcObject = event.streams[0];
-          videoEl.play().catch(() => {});
-          setLog('En vivo.');
-        }
-      };
-
-      viewerPc.onicecandidate = (event) => {
-        if (event.candidate) {
-          wsSend({
-            type: 'ice-candidate',
-            roomId,
-            candidate: event.candidate
-          });
-        }
-      };
-
-      await viewerPc.setRemoteDescription(new RTCSessionDescription(sdp));
-      const answer = await viewerPc.createAnswer();
-      await viewerPc.setLocalDescription(answer);
-      wsSend({
-        type: 'webrtc-answer',
-        roomId,
-        sdp: viewerPc.localDescription
-      });
-    }
-
     function joinRoom(roomId) {
-      releaseMedia();
-      closePeerConnections();
+      media.destroy();
+      media.setRoomId(roomId);
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
       currentRoomId = roomId;
@@ -560,18 +615,14 @@
       } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
         wsSend({ type: 'leave-room', roomId: currentRoomId });
       }
-      closePeerConnections();
-      releaseMedia();
+      media.destroy();
       chatFeed.innerHTML = '';
       heartsLayer.innerHTML = '';
       currentRoomId = null;
       viewersCount = 0;
       likesCount = 0;
-      if (summaryText) {
-        document.getElementById('endedSummary').textContent = summaryText;
-      } else {
-        document.getElementById('endedSummary').textContent = 'Cámara, micrófono y sala cerrados correctamente.';
-      }
+      document.getElementById('endedSummary').textContent =
+        summaryText || 'Cámara, micrófono y sala cerrados correctamente.';
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
       if (!showSummary) {
         wsSend({ type: 'get-rooms' });
@@ -604,6 +655,7 @@
           renderRooms(msg.rooms);
         } else if (msg.type === 'room-created') {
           currentRoomId = msg.roomId;
+          media.setRoomId(msg.roomId);
           chatFeed.innerHTML = '';
           heartsLayer.innerHTML = '';
           likesCount = 0;
@@ -612,7 +664,9 @@
           setLog(`Transmitiendo: ${msg.title}`);
         } else if (msg.type === 'room-joined') {
           currentRoomId = msg.roomId;
+          media.setRoomId(msg.roomId);
           viewersCount = msg.viewersCount || 1;
+          likesCount = msg.likesCount || 0;
           updateRoomBadge();
           setLog(`Viendo "${msg.title}".`);
         } else if (msg.type === 'room-not-found') {
@@ -623,15 +677,11 @@
         } else if (msg.type === 'viewer-joined') {
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
-          await createHostPeerForViewer(msg.viewerId);
+          await media.publishToViewer(msg.viewerId);
         } else if (msg.type === 'viewer-left') {
           viewersCount = msg.viewersCount || 0;
           updateRoomBadge();
-          const pc = hostPeerConnections.get(msg.viewerId);
-          if (pc) {
-            try { pc.close(); } catch (_) {}
-            hostPeerConnections.delete(msg.viewerId);
-          }
+          media.removeViewer(msg.viewerId);
         } else if (msg.type === 'viewers-count') {
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
@@ -640,25 +690,19 @@
         } else if (msg.type === 'chat-message') {
           appendChatMessage(msg);
         } else if (msg.type === 'room-like') {
-          likesCount += 1;
+          likesCount = typeof msg.likesCount === 'number' ? msg.likesCount : likesCount + 1;
           updateRoomBadge();
           spawnHeartEffect();
         } else if (msg.type === 'webrtc-offer') {
-          await handleViewerOffer(msg.roomId, msg.sdp);
+          await media.handleOffer(msg.roomId, msg.sdp);
         } else if (msg.type === 'webrtc-answer') {
-          const pc = hostPeerConnections.get(msg.viewerId);
-          if (pc && msg.sdp) {
-            await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-          }
+          await media.handleAnswer(msg.viewerId, msg.sdp);
         } else if (msg.type === 'ice-candidate') {
-          if (currentState === LIVE_STATES.LIVE_HOST && msg.viewerId) {
-            const pc = hostPeerConnections.get(msg.viewerId);
-            if (pc && msg.candidate) {
-              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
-            }
-          } else if (currentState === LIVE_STATES.LIVE_VIEWER && viewerPc && msg.candidate) {
-            await viewerPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
-          }
+          await media.handleIceCandidate({
+            viewerId: msg.viewerId,
+            candidate: msg.candidate,
+            isHost: currentState === LIVE_STATES.LIVE_HOST
+          });
         } else if (msg.type === 'room-ended') {
           endSession(true, 'El anfitrión finalizó la transmisión en vivo.');
         }
@@ -677,36 +721,29 @@
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
       setLog('Abriendo cámara y micrófono...');
       try {
-        await startLocalMedia();
+        await media.startPreview();
         setState(LIVE_STATES.PREVIEW);
         setLog('Vista previa lista.');
       } catch (err) {
-        releaseMedia();
+        media.destroy();
         setState(LIVE_STATES.IDLE);
         setLog(`Error de cámara/micrófono: ${err.message || err}`);
       }
     });
 
     async function handleSwitchCam() {
-      facingMode = facingMode === 'user' ? 'environment' : 'user';
       try {
-        await startLocalMedia();
-        if (currentState === LIVE_STATES.LIVE_HOST) {
-          await syncHostStreamToPeers();
-        }
-        setLog(`Cámara ${facingMode === 'user' ? 'frontal' : 'trasera'}.`);
+        const mode = await media.switchCamera();
+        setLog(`Cámara ${mode === 'user' ? 'frontal' : 'trasera'}.`);
       } catch (err) {
         setLog(`Aviso al cambiar cámara: ${err.message || err}`);
       }
     }
 
     function handleToggleMic() {
-      micEnabled = !micEnabled;
-      if (localStream) {
-        localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
-      }
-      updateMicLabels();
-      setLog(micEnabled ? 'Micrófono activo.' : 'Micrófono silenciado.');
+      const enabled = media.toggleMic();
+      updateMicLabels(enabled);
+      setLog(enabled ? 'Micrófono activo.' : 'Micrófono silenciado.');
     }
 
     document.getElementById('btnSwitchCam').addEventListener('click', handleSwitchCam);
@@ -716,9 +753,9 @@
 
     document.getElementById('btnGoLive').addEventListener('click', async () => {
       const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
-      if (!localStream) {
+      if (!media.localStream) {
         try {
-          await startLocalMedia();
+          await media.startPreview();
         } catch (err) {
           setLog(`No se pudo iniciar: ${err.message || err}`);
           return;
