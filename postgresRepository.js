@@ -134,7 +134,7 @@ export class PostgresRepository {
       const senderW = this._getMemWallet(senderUserId);
       const hostW = this._getMemWallet(recipientUserId);
       if (senderW.coins_balance < gift.cost) {
-        return { ok: false, reason: 'insufficient-funds', coinsBalance: senderW.coins_balance };
+        return { ok: false, reason: 'insufficient_coins', coinsBalance: senderW.coins_balance };
       }
       senderW.coins_balance -= gift.cost;
       hostW.earned_coins += gift.cost;
@@ -163,7 +163,7 @@ export class PostgresRepository {
         const balRes = await client.query(`SELECT coins_balance FROM users WHERE id = $1`, [senderUserId]);
         return {
           ok: false,
-          reason: 'insufficient-funds',
+          reason: 'insufficient_coins',
           coinsBalance: balRes.rows[0]?.coins_balance ?? 0
         };
       }
@@ -207,29 +207,30 @@ export class PostgresRepository {
     }
   }
 
-  async createRoomRecord({ roomId, hostUserId, title }) {
+  async createRoomRecord({ roomId, hostUserId, title, streamType = 'camera', gameName = '', region = 'global' }) {
     if (!this.enabled || !this.pool) return;
     try {
       await this.pool.query(
-        `INSERT INTO live_rooms (id, host_user_id, title, status, peak_viewers, total_likes, total_gift_coins, started_at)
-         VALUES ($1, $2, $3, 'live', 0, 0, 0, NOW())
+        `INSERT INTO live_rooms (id, host_user_id, title, stream_type, game_name, region, status, peak_viewers, total_likes, total_gift_coins, started_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'live', 0, 0, 0, NOW())
          ON CONFLICT (id) DO NOTHING`,
-        [roomId, hostUserId, title]
+        [roomId, hostUserId, title, streamType, gameName || '', region || 'global']
       );
     } catch (err) {
       console.warn('createRoomRecord error:', err.message || err);
     }
   }
 
-  async syncRoomMetrics({ roomId, peakViewers, totalLikes }) {
+  async syncRoomMetrics({ roomId, peakViewers, totalLikes, totalGiftCoins = 0 }) {
     if (!this.enabled || !this.pool || !roomId) return;
     try {
       await this.pool.query(
         `UPDATE live_rooms
          SET peak_viewers = GREATEST(peak_viewers, $2),
-             total_likes = GREATEST(total_likes, $3)
+             total_likes = GREATEST(total_likes, $3),
+             total_gift_coins = GREATEST(total_gift_coins, $4)
          WHERE id = $1`,
-        [roomId, peakViewers || 0, totalLikes || 0]
+        [roomId, peakViewers || 0, totalLikes || 0, totalGiftCoins || 0]
       );
     } catch (err) {
       console.warn('syncRoomMetrics error:', err.message || err);

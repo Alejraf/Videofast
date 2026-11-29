@@ -1,4 +1,4 @@
-9<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -468,7 +468,8 @@
         this.requestNativeMediaPermsIfNeeded();
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           throw new Error('La cámara o micrófono no están disponibles en este dispositivo.');
-                  const stream = await navigator.mediaDevices.getUserMedia({
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: this.facingMode },
             width: { ideal: 1280, max: 1920 },
@@ -990,8 +991,7 @@
     });
 
     els.btnModeGame.addEventListener('click', () => {
-      app
-          applyStreamModeUI(STREAM_TYPES.GAME);
+      applyStreamModeUI(STREAM_TYPES.GAME);
       setStatus('Modo juego listo para transmitir pantalla.');
     });
 
@@ -1117,4 +1117,3 @@
   </script>
 </body>
 </html>
-

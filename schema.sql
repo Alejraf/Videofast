@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS live_rooms (
   id TEXT PRIMARY KEY,
   host_user_id TEXT NOT NULL REFERENCES users(id),
   title TEXT NOT NULL,
+  stream_type TEXT NOT NULL DEFAULT 'camera',
+  game_name TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT 'global',
   status TEXT NOT NULL DEFAULT 'live',
   peak_viewers INTEGER NOT NULL DEFAULT 0,
   total_likes INTEGER NOT NULL DEFAULT 0,
@@ -25,6 +28,9 @@ CREATE TABLE IF NOT EXISTS live_rooms (
   ended_at TIMESTAMPTZ
 );
 
+ALTER TABLE live_rooms ADD COLUMN IF NOT EXISTS stream_type TEXT NOT NULL DEFAULT 'camera';
+ALTER TABLE live_rooms ADD COLUMN IF NOT EXISTS game_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE live_rooms ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT 'global';
 ALTER TABLE live_rooms ADD COLUMN IF NOT EXISTS total_gift_coins INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS room_bans (

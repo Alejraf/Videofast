@@ -227,4 +227,4 @@ export class RoomStore {
 
     return events;
   }
-      }
+}

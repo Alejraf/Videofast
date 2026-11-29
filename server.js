@@ -505,4 +505,3 @@ await repo.init();
 server.listen(PORT, () => {
   console.log(`StarVibe Live Server v1.9.2 activo en puerto ${PORT} (SFU: ${sfuEnabled ? 'LiveKit' : 'P2P fallback'})`);
 });
-    
