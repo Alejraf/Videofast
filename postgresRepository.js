@@ -7,6 +7,11 @@ const { Pool } = pg;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+export function sanitizeId(rawId) {
+  const cleaned = String(rawId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36);
+  return cleaned.length >= 6 ? cleaned : null;
+}
+
 export class PostgresRepository {
   constructor(connectionString = process.env.DATABASE_URL) {
     this.connectionString = connectionString ? connectionString.trim() : '';
@@ -44,6 +49,20 @@ export class PostgresRepository {
       this.enabled = false;
       console.warn('Aviso DB (modo memoria activo):', err.message || err);
       return false;
+    }
+  }
+
+  async getUserById(userId) {
+    if (!this.enabled || !this.pool || !userId) return null;
+    try {
+      const res = await this.pool.query(
+        `SELECT id, display_name, role, status FROM users WHERE id = $1 LIMIT 1`,
+        [userId]
+      );
+      return res.rowCount > 0 ? res.rows[0] : null;
+    } catch (err) {
+      console.warn('getUserById error:', err.message || err);
+      return null;
     }
   }
 

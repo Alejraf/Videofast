@@ -3,7 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { PostgresRepository } from './postgresRepository.js';
+import { PostgresRepository, sanitizeId } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -46,7 +46,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.5.1',
+    version: '1.6.0',
     dbConnected: repo.enabled,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
@@ -99,8 +99,9 @@ function handleStoreEvents(events) {
 }
 
 wss.on('connection', (ws) => {
-  ws.clientId = `u_${Math.random().toString(36).slice(2, 8)}`;
-  ws.displayName = `Usuario_${ws.clientId.slice(-4)}`;
+  const fallbackId = `u_${Math.random().toString(36).slice(2, 10)}`;
+  ws.clientId = fallbackId;
+  ws.displayName = `Usuario_${fallbackId.slice(-4)}`;
   ws.lastChatAt = 0;
 
   sendJson(ws, { type: 'welcome', clientId: ws.clientId, displayName: ws.displayName });
@@ -111,6 +112,25 @@ wss.on('connection', (ws) => {
     try {
       msg = JSON.parse(raw.toString());
     } catch (_) {
+      return;
+    }
+
+    if (msg.type === 'auth-identity') {
+      const validId = sanitizeId(msg.userId) || ws.clientId;
+      ws.clientId = validId;
+      const existing = await repo.getUserById(validId);
+      const requestedName = sanitizeText(msg.displayName, 24);
+      ws.displayName = requestedName || (existing && existing.display_name) || `Usuario_${validId.slice(-4)}`;
+      await repo.upsertUser({
+        userId: ws.clientId,
+        displayName: ws.displayName,
+        role: (existing && existing.role) || 'viewer'
+      });
+      sendJson(ws, {
+        type: 'identity-ready',
+        userId: ws.clientId,
+        displayName: ws.displayName
+      });
       return;
     }
 
@@ -232,7 +252,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'report-user') {
       const room = store.getRoom(ws.hostingRoomId || ws.joinedRoomId);
-      const reportedUserId = sanitizeText(msg.reportedUserId, 40);
+      const reportedUserId = sanitizeId(msg.reportedUserId);
       const category = sanitizeText(msg.category, 40) || 'conducta';
       const notes = sanitizeText(msg.notes, 200) || null;
       if (reportedUserId && reportedUserId !== ws.clientId) {

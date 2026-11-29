@@ -134,7 +134,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
-        Persistencia lista para Postgres + Salas modulares + Baja latencia (v1.5.1).
+        Identidad persistente + Postgres + Salas modulares + Baja latencia (v1.6.0).
       </p>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
@@ -204,6 +204,35 @@
       RECONNECTING: 'RECONNECTING',
       ENDED: 'ENDED'
     });
+
+    function getOrCreatePersistentUserId() {
+      const storageKey = 'starvibe_user_id_v1';
+      try {
+        let saved = localStorage.getItem(storageKey);
+        if (saved && /^[a-zA-Z0-9_-]{6,36}$/.test(saved)) {
+          return saved;
+        }
+        const generated = `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`.slice(0, 32);
+        localStorage.setItem(storageKey, generated);
+        return generated;
+      } catch (_) {
+        return `u_${Math.random().toString(36).slice(2, 12)}`;
+      }
+    }
+
+    function loadSavedNickname() {
+      try {
+        return (localStorage.getItem('starvibe_nickname_v1') || '').trim().slice(0, 24);
+      } catch (_) {
+        return '';
+      }
+    }
+
+    function saveNickname(name) {
+      try {
+        if (name) localStorage.setItem('starvibe_nickname_v1', name);
+      } catch (_) {}
+    }
 
     class WebRtcMediaAdapter {
       constructor({ videoEl, sendSignal, onRemoteStream }) {
@@ -432,12 +461,17 @@
     const liveTag = document.getElementById('liveTag');
     const roomTag = document.getElementById('roomTag');
     const roomsContainer = document.getElementById('roomsContainer');
+    const inputNickname = document.getElementById('inputNickname');
+
+    const persistentUserId = getOrCreatePersistentUserId();
+    const savedNick = loadSavedNickname();
+    if (savedNick) inputNickname.value = savedNick;
 
     let currentState = LIVE_STATES.IDLE;
     let currentRoomId = null;
     let viewersCount = 0;
     let likesCount = 0;
-    let myClientId = null;
+    let myClientId = persistentUserId;
     let ws = null;
     let pingTimer = null;
 
@@ -458,7 +492,9 @@
     }
 
     function getNickname() {
-      return document.getElementById('inputNickname').value.trim().slice(0, 24);
+      const nick = inputNickname.value.trim().slice(0, 24);
+      if (nick) saveNickname(nick);
+      return nick;
     }
 
     function updateMicLabels(enabled) {
@@ -647,6 +683,11 @@
 
       ws.onopen = () => {
         setLog('Conectado en tiempo real.');
+        wsSend({
+          type: 'auth-identity',
+          userId: persistentUserId,
+          displayName: inputNickname.value.trim().slice(0, 24)
+        });
         wsSend({ type: 'get-rooms' });
         clearInterval(pingTimer);
         pingTimer = setInterval(() => wsSend({ type: 'ping' }), 20000);
@@ -661,7 +702,13 @@
         }
 
         if (msg.type === 'welcome') {
-          myClientId = msg.clientId;
+          myClientId = persistentUserId;
+        } else if (msg.type === 'identity-ready') {
+          myClientId = msg.userId || persistentUserId;
+          if (!inputNickname.value.trim() && msg.displayName && !msg.displayName.startsWith('Usuario_')) {
+            inputNickname.value = msg.displayName;
+            saveNickname(msg.displayName);
+          }
         } else if (msg.type === 'rooms-list') {
           renderRooms(msg.rooms);
         } else if (msg.type === 'room-created') {
@@ -730,6 +777,12 @@
         setTimeout(connectSocket, 2000);
       };
     }
+
+    inputNickname.addEventListener('change', () => {
+      const nick = inputNickname.value.trim().slice(0, 24);
+      saveNickname(nick);
+      wsSend({ type: 'auth-identity', userId: persistentUserId, displayName: nick });
+    });
 
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
       setLog('Abriendo cámara y micrófono...');

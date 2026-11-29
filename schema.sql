@@ -1,4 +1,4 @@
--- StarVibe Schema v1.5.1 (Postgres)
+-- StarVibe Schema v1.6.0 (Postgres)
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
