@@ -2,6 +2,8 @@ export function sanitizeText(str, maxLen = 140) {
   return String(str || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
 }
 
+const VALID_STREAM_TYPES = new Set(['camera', 'game']);
+
 export class RoomStore {
   constructor(repo = null) {
     this.repo = repo;
@@ -16,22 +18,42 @@ export class RoomStore {
     return roomId ? this.rooms.get(roomId) || null : null;
   }
 
-  listPublicRooms() {
-    return Array.from(this.rooms.values()).map((r) => ({
-      roomId: r.roomId,
-      title: r.title,
-      hostName: r.hostName,
-      viewersCount: r.viewers.size,
-      likesCount: r.likesCount,
-      giftCoins: r.totalGiftCoins,
-      createdAt: r.createdAt
-    }));
+  listPublicRooms({ streamType = null, limit = 100 } = {}) {
+    const items = [];
+    for (const r of this.rooms.values()) {
+      if (streamType && r.streamType !== streamType) continue;
+      items.push({
+        roomId: r.roomId,
+        title: r.title,
+        hostName: r.hostName,
+        streamType: r.streamType,
+        gameName: r.gameName,
+        region: r.region,
+        viewersCount: r.viewers.size,
+        likesCount: r.likesCount,
+        giftCoins: r.totalGiftCoins,
+        createdAt: r.createdAt
+      });
+      if (items.length >= limit) break;
+    }
+    return items;
   }
 
-  async createRoom({ hostWs, title, hostName }) {
+  async createRoom({
+    hostWs,
+    title,
+    hostName,
+    streamType = 'camera',
+    gameName = '',
+    region = 'global'
+  }) {
     const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanTitle = sanitizeText(title, 60) || 'Live en StarVibe';
     const cleanHost = sanitizeText(hostName, 24) || hostWs.displayName;
+    const cleanType = VALID_STREAM_TYPES.has(streamType) ? streamType : 'camera';
+    const cleanGame = cleanType === 'game' ? sanitizeText(gameName, 40) : '';
+    const cleanRegion = sanitizeText(region, 20) || 'global';
+
     hostWs.displayName = cleanHost;
 
     const room = {
@@ -40,6 +62,9 @@ export class RoomStore {
       hostId: hostWs.clientId,
       hostName: cleanHost,
       hostWs,
+      streamType: cleanType,
+      gameName: cleanGame,
+      region: cleanRegion,
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
@@ -60,7 +85,10 @@ export class RoomStore {
       await this.repo.createRoomRecord({
         roomId,
         hostUserId: hostWs.clientId,
-        title: cleanTitle
+        title: cleanTitle,
+        streamType: cleanType,
+        gameName: cleanGame,
+        region: cleanRegion
       });
     }
 
@@ -99,7 +127,8 @@ export class RoomStore {
       await this.repo.syncRoomMetrics({
         roomId: room.roomId,
         peakViewers: room.peakViewers,
-        totalLikes: room.likesCount
+        totalLikes: room.likesCount,
+        totalGiftCoins: room.totalGiftCoins
       });
     }
 
@@ -140,6 +169,16 @@ export class RoomStore {
     if (!room) return 0;
     room.totalGiftCoins += Number(amount) || 0;
     return room.totalGiftCoins;
+  }
+
+  async flushRoomMetrics(room) {
+    if (!room || !this.repo || typeof this.repo.syncRoomMetrics !== 'function') return;
+    await this.repo.syncRoomMetrics({
+      roomId: room.roomId,
+      peakViewers: room.peakViewers,
+      totalLikes: room.likesCount,
+      totalGiftCoins: room.totalGiftCoins
+    });
   }
 
   async removeClientFromRoom(ws) {
@@ -188,4 +227,4 @@ export class RoomStore {
 
     return events;
   }
-}
+      }
