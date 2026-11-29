@@ -20,16 +20,16 @@
     body { background: var(--bg); color: var(--text); min-height: 100dvh; display: flex; flex-direction: column; }
     header {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 16px; border-bottom: 1px solid var(--border); background: #09090bee; position: sticky; top: 0; z-index: 10;
+      padding: 12px 16px; border-bottom: 1px solid var(--border); background: #09090bee; position: sticky; top: 0; z-index: 20;
     }
-    .brand { font-weight: 800; letter-spacing: 0.5px; color: var(--accent); font-size: 1.15rem; }
+    .brand { font-weight: 800; letter-spacing: 0.5px; color: var(--accent); font-size: 1.1rem; }
     .badge-mode { font-size: 0.72rem; padding: 4px 8px; border-radius: 999px; background: #27272a; color: var(--muted); }
-    main { flex: 1; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    main { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 12px; max-width: 540px; width: 100%; margin: 0 auto; }
     .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
     .hidden { display: none !important; }
     .btn {
-      width: 100%; padding: 13px 16px; border: none; border-radius: 12px; font-weight: 700;
-      font-size: 0.95rem; cursor: pointer; transition: opacity .15s;
+      width: 100%; padding: 12px 14px; border: none; border-radius: 12px; font-weight: 700;
+      font-size: 0.92rem; cursor: pointer; transition: opacity .15s;
     }
     .btn:active { opacity: 0.8; }
     .btn-primary { background: var(--live); color: #fff; }
@@ -43,42 +43,83 @@
     .room-title { font-weight: 700; font-size: 0.95rem; }
     .room-meta { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
     .btn-join { padding: 9px 14px; border: none; border-radius: 10px; background: var(--accent); color: #09090b; font-weight: 700; cursor: pointer; }
+
     .video-box {
-      position: relative; width: 100%; aspect-ratio: 9 / 14; max-height: 62dvh;
+      position: relative; width: 100%; aspect-ratio: 9 / 14; max-height: 68dvh;
       background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border);
     }
     video { width: 100%; height: 100%; object-fit: cover; }
     .overlay-top {
       position: absolute; top: 10px; left: 10px; right: 10px;
-      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; z-index: 5;
     }
     .pill-live {
-      background: var(--live); color: #fff; font-weight: 800; font-size: 0.75rem;
+      background: var(--live); color: #fff; font-weight: 800; font-size: 0.74rem;
       padding: 4px 10px; border-radius: 999px;
     }
     .pill-info {
-      background: #000000aa; color: #fff; font-size: 0.78rem; padding: 4px 10px; border-radius: 999px;
+      background: #000000b5; color: #fff; font-size: 0.76rem; padding: 4px 10px; border-radius: 999px;
     }
-    .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-    input[type="text"] {
+
+    /* Chat superpuesto en el live */
+    .chat-overlay {
+      position: absolute; left: 10px; right: 10px; bottom: 10px;
+      display: flex; flex-direction: column; gap: 6px; z-index: 6;
+      pointer-events: none;
+    }
+    .chat-feed {
+      max-height: 155px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+      padding-right: 4px; pointer-events: auto;
+      mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 18%, black 100%);
+    }
+    .chat-msg {
+      align-self: flex-start; background: rgba(9, 9, 11, 0.74); border: 1px solid rgba(255,255,255,0.08);
+      padding: 5px 9px; border-radius: 10px; font-size: 0.82rem; line-height: 1.28; max-width: 92%;
+      word-break: break-word;
+    }
+    .chat-msg.system { color: #fbbf24; font-size: 0.76rem; }
+    .chat-author { font-weight: 700; color: var(--accent); margin-right: 5px; }
+    .chat-author.host { color: #f87171; }
+    .btn-kick {
+      margin-left: 6px; background: #7f1d1d; color: #fecaca; border: none; border-radius: 6px;
+      padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
+    }
+
+    .chat-input-bar {
+      display: flex; gap: 6px; align-items: center; pointer-events: auto;
+    }
+    .chat-input-bar input {
+      flex: 1; padding: 9px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(9, 9, 11, 0.85); color: #fff; font-size: 0.85rem; margin: 0;
+    }
+    .btn-send, .btn-like {
+      border: none; border-radius: 999px; padding: 9px 13px; font-weight: 700; font-size: 0.84rem; cursor: pointer;
+    }
+    .btn-send { background: var(--accent); color: #09090b; }
+    .btn-like { background: rgba(239, 68, 68, 0.9); color: #fff; }
+
+    .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    input[type="text"].field {
       width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
       background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem;
     }
-    .status-bar { font-size: 0.82rem; color: var(--muted); text-align: center; padding: 6px; word-break: break-word; }
+    .status-bar { font-size: 0.78rem; color: var(--muted); text-align: center; padding: 4px; word-break: break-word; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">★ STARVIBE LIVE</div>
-    <span id="stateBadge" class="badge-mode">ESTADO: IDLE</span>
+    <span id="stateBadge" class="badge-mode">IDLE</span>
   </header>
 
   <main>
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
-      <p style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Inicia tu live o entra a una sala activa para ver la transmisión en tiempo real (v1.2.0).
+      <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
+        Baja latencia activada + Chat en tiempo real (v1.3.0).
       </p>
+      <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
       <div id="roomsContainer" class="room-list">
         <div class="room-meta">Buscando salas en vivo...</div>
@@ -90,12 +131,21 @@
         <video id="videoStage" autoplay playsinline></video>
         <div class="overlay-top">
           <span id="liveTag" class="pill-live">VISTA PREVIA</span>
-          <span id="roomTag" class="pill-info">0 espectadores</span>
+          <span id="roomTag" class="pill-info">0 viendo • ❤️ 0</span>
+        </div>
+
+        <div id="chatOverlay" class="chat-overlay hidden">
+          <div id="chatFeed" class="chat-feed"></div>
+          <form id="chatForm" class="chat-input-bar">
+            <input id="chatInput" type="text" maxlength="140" placeholder="Escribe en el chat en vivo..." autocomplete="off" />
+            <button class="btn-send" type="submit">Enviar</button>
+            <button id="btnLike" class="btn-like" type="button">❤️</button>
+          </form>
         </div>
       </div>
 
       <div id="previewForm" style="margin-top:12px;">
-        <input id="inputTitle" type="text" maxlength="60" placeholder="Título de tu transmisión en vivo..." />
+        <input id="inputTitle" class="field" type="text" maxlength="60" placeholder="Título de tu transmisión en vivo..." />
         <div class="controls-row">
           <button id="btnSwitchCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnToggleMic" class="btn btn-secondary" type="button">Mic: Activo</button>
@@ -106,25 +156,25 @@
         <button id="btnCancelPreview" class="btn btn-secondary" type="button">Cancelar</button>
       </div>
 
-      <div id="liveControls" class="hidden" style="margin-top:12px;">
+      <div id="liveControls" class="hidden" style="margin-top:10px;">
         <div id="hostMediaControls" class="controls-row">
           <button id="btnLiveCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnLiveMic" class="btn btn-secondary" type="button">Mic: Activo</button>
         </div>
-        <div style="height:10px;"></div>
+        <div style="height:8px;"></div>
         <button id="btnEndLive" class="btn btn-primary" type="button">Finalizar / Salir de Sala</button>
       </div>
     </section>
 
     <section id="viewEnded" class="panel hidden">
-      <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión cerrada</h2>
+      <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión finalizada</h2>
       <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
-        Recursos liberados y conexión cerrada limpiamente.
+        Cámara, micrófono y sala cerrados correctamente.
       </p>
       <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
     </section>
 
-    <div id="statusLog" class="status-bar">Conectando señalización...</div>
+    <div id="statusLog" class="status-bar">Conectando servidor...</div>
   </main>
 
   <script>
@@ -138,9 +188,11 @@
     });
 
     const RTC_CONFIG = {
+      iceCandidatePoolSize: 4,
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' }
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
       ]
     };
 
@@ -152,6 +204,8 @@
     const previewForm = document.getElementById('previewForm');
     const liveControls = document.getElementById('liveControls');
     const hostMediaControls = document.getElementById('hostMediaControls');
+    const chatOverlay = document.getElementById('chatOverlay');
+    const chatFeed = document.getElementById('chatFeed');
     const videoEl = document.getElementById('videoStage');
     const liveTag = document.getElementById('liveTag');
     const roomTag = document.getElementById('roomTag');
@@ -162,14 +216,20 @@
     let facingMode = 'user';
     let micEnabled = true;
     let currentRoomId = null;
-    let currentTitle = '';
     let viewersCount = 0;
+    let likesCount = 0;
+    let myClientId = null;
     let ws = null;
+    let pingTimer = null;
     const hostPeerConnections = new Map();
     let viewerPc = null;
 
     function setLog(msg) {
       statusLog.textContent = msg;
+    }
+
+    function getNickname() {
+      return document.getElementById('inputNickname').value.trim().slice(0, 24);
     }
 
     function updateMicLabels() {
@@ -182,21 +242,60 @@
       if (currentState === LIVE_STATES.PREVIEW) {
         liveTag.textContent = 'VISTA PREVIA';
         roomTag.textContent = 'Listo para emitir';
-      } else if (currentState === LIVE_STATES.LIVE_HOST) {
+      } else if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
         liveTag.textContent = 'EN VIVO';
-        roomTag.textContent = `${viewersCount} viendo`;
-      } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
-        liveTag.textContent = 'EN VIVO';
-        roomTag.textContent = `${viewersCount} viendo`;
+        roomTag.textContent = `${viewersCount} viendo • ❤️ ${likesCount}`;
       } else if (currentState === LIVE_STATES.RECONNECTING) {
         liveTag.textContent = 'RECONECTANDO';
         roomTag.textContent = 'Verificando red';
       }
     }
 
+    function appendChatSystem(text) {
+      const div = document.createElement('div');
+      div.className = 'chat-msg system';
+      div.textContent = text;
+      chatFeed.appendChild(div);
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+
+    function appendChatMessage({ senderId, senderName, isHost, text }) {
+      const div = document.createElement('div');
+      div.className = 'chat-msg';
+
+      const author = document.createElement('span');
+      author.className = isHost ? 'chat-author host' : 'chat-author';
+      author.textContent = isHost ? `${senderName} (Anfitrión):` : `${senderName}:`;
+
+      const body = document.createElement('span');
+      body.textContent = text;
+
+      div.appendChild(author);
+      div.appendChild(body);
+
+      if (currentState === LIVE_STATES.LIVE_HOST && !isHost && senderId && senderId !== myClientId) {
+        const kickBtn = document.createElement('button');
+        kickBtn.type = 'button';
+        kickBtn.className = 'btn-kick';
+        kickBtn.textContent = 'Expulsar';
+        kickBtn.onclick = () => {
+          if (confirm(`¿Expulsar a ${senderName} de esta sala?`)) {
+            wsSend({ type: 'kick-viewer', targetId: senderId });
+          }
+        };
+        div.appendChild(kickBtn);
+      }
+
+      chatFeed.appendChild(div);
+      while (chatFeed.children.length > 60) {
+        chatFeed.removeChild(chatFeed.firstChild);
+      }
+      chatFeed.scrollTop = chatFeed.scrollHeight;
+    }
+
     function setState(newState) {
       currentState = newState;
-      stateBadge.textContent = `ESTADO: ${currentState}`;
+      stateBadge.textContent = currentState;
 
       viewIdle.classList.toggle('hidden', currentState !== LIVE_STATES.IDLE);
       viewEnded.classList.toggle('hidden', currentState !== LIVE_STATES.ENDED);
@@ -211,6 +310,7 @@
       previewForm.classList.toggle('hidden', currentState !== LIVE_STATES.PREVIEW);
       liveControls.classList.toggle('hidden', currentState === LIVE_STATES.PREVIEW);
       hostMediaControls.classList.toggle('hidden', currentState !== LIVE_STATES.LIVE_HOST);
+      chatOverlay.classList.toggle('hidden', ![LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER].includes(currentState));
 
       updateRoomBadge();
     }
@@ -242,10 +342,20 @@
         throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
       }
 
+      // Perfil optimizado para baja latencia móvil (evita saturar subida y búfer)
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facingMode } },
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 640, max: 960 },
+            height: { ideal: 360, max: 540 },
+            frameRate: { ideal: 24, max: 30 }
+          },
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
         });
       } catch (_) {
         localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
@@ -253,9 +363,21 @@
 
       localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
       videoEl.muted = true;
+      videoEl.playsInline = true;
       videoEl.srcObject = localStream;
       await videoEl.play().catch(() => {});
       return localStream;
+    }
+
+    function limitBitrate(pc) {
+      pc.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === 'video') {
+          const params = sender.getParameters();
+          if (!params.encodings) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 750000; // 750 kbps estable para móvil
+          sender.setParameters(params).catch(() => {});
+        }
+      });
     }
 
     async function syncHostStreamToPeers() {
@@ -269,6 +391,7 @@
             pc.addTrack(track, localStream);
           }
         });
+        limitBitrate(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         wsSend({
@@ -307,7 +430,7 @@
 
         const meta = document.createElement('div');
         meta.className = 'room-meta';
-        meta.textContent = `${room.viewersCount} espectadores`;
+        meta.textContent = `${room.hostName || 'Anfitrión'} • ${room.viewersCount} viendo`;
 
         info.appendChild(title);
         info.appendChild(meta);
@@ -330,6 +453,7 @@
       hostPeerConnections.set(viewerId, pc);
 
       localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+      limitBitrate(pc);
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
@@ -358,12 +482,13 @@
       }
       viewerPc = new RTCPeerConnection(RTC_CONFIG);
       videoEl.muted = false;
+      videoEl.playsInline = true;
 
       viewerPc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
           videoEl.srcObject = event.streams[0];
           videoEl.play().catch(() => {});
-          setLog('Recibiendo transmisión en vivo.');
+          setLog('En vivo (baja latencia activa).');
         }
       };
 
@@ -390,14 +515,16 @@
     function joinRoom(roomId) {
       releaseMedia();
       closePeerConnections();
+      chatFeed.innerHTML = '';
       currentRoomId = roomId;
       viewersCount = 1;
+      likesCount = 0;
       setState(LIVE_STATES.LIVE_VIEWER);
-      setLog('Conectando a la sala en vivo...');
-      wsSend({ type: 'join-room', roomId });
+      setLog('Entrando a la sala...');
+      wsSend({ type: 'join-room', roomId, viewerName: getNickname() });
     }
 
-    function endSession(showSummary = true) {
+    function endSession(showSummary = true, summaryText = null) {
       if (currentState === LIVE_STATES.LIVE_HOST) {
         wsSend({ type: 'end-room', roomId: currentRoomId });
       } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
@@ -405,9 +532,15 @@
       }
       closePeerConnections();
       releaseMedia();
+      chatFeed.innerHTML = '';
       currentRoomId = null;
-      currentTitle = '';
       viewersCount = 0;
+      likesCount = 0;
+      if (summaryText) {
+        document.getElementById('endedSummary').textContent = summaryText;
+      } else {
+        document.getElementById('endedSummary').textContent = 'Cámara, micrófono y sala cerrados correctamente.';
+      }
       setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
       if (!showSummary) {
         wsSend({ type: 'get-rooms' });
@@ -420,8 +553,10 @@
       ws = new WebSocket(`${protocol}//${window.location.host}`);
 
       ws.onopen = () => {
-        setLog('Conectado al servidor de salas en vivo.');
+        setLog('Conectado en tiempo real.');
         wsSend({ type: 'get-rooms' });
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => wsSend({ type: 'ping' }), 20000);
       };
 
       ws.onmessage = async (event) => {
@@ -432,24 +567,30 @@
           return;
         }
 
-        if (msg.type === 'rooms-list') {
+        if (msg.type === 'welcome') {
+          myClientId = msg.clientId;
+        } else if (msg.type === 'rooms-list') {
           renderRooms(msg.rooms);
         } else if (msg.type === 'room-created') {
           currentRoomId = msg.roomId;
+          chatFeed.innerHTML = '';
+          likesCount = 0;
           setState(LIVE_STATES.LIVE_HOST);
+          appendChatSystem('Sala en vivo iniciada. El chat está activo.');
           setLog(`Transmitiendo: ${msg.title}`);
         } else if (msg.type === 'room-joined') {
           currentRoomId = msg.roomId;
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
-          setLog(`Dentro de "${msg.title}". Esperando señal de video...`);
+          setLog(`Viendo "${msg.title}".`);
         } else if (msg.type === 'room-not-found') {
           setLog('La transmisión ya terminó o no existe.');
           endSession(false);
+        } else if (msg.type === 'room-banned') {
+          endSession(true, 'Fuiste expulsado de esta sala por el anfitrión.');
         } else if (msg.type === 'viewer-joined') {
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
-          setLog(`Espectador conectado (${viewersCount} viendo).`);
           await createHostPeerForViewer(msg.viewerId);
         } else if (msg.type === 'viewer-left') {
           viewersCount = msg.viewersCount || 0;
@@ -461,6 +602,13 @@
           }
         } else if (msg.type === 'viewers-count') {
           viewersCount = msg.viewersCount || 1;
+          updateRoomBadge();
+        } else if (msg.type === 'chat-system') {
+          appendChatSystem(msg.text);
+        } else if (msg.type === 'chat-message') {
+          appendChatMessage(msg);
+        } else if (msg.type === 'room-like') {
+          likesCount += 1;
           updateRoomBadge();
         } else if (msg.type === 'webrtc-offer') {
           await handleViewerOffer(msg.roomId, msg.sdp);
@@ -479,22 +627,22 @@
             await viewerPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
           }
         } else if (msg.type === 'room-ended') {
-          setLog('El anfitrión finalizó la transmisión.');
-          endSession(true);
+          endSession(true, 'El anfitrión finalizó la transmisión en vivo.');
         }
       };
 
       ws.onclose = () => {
+        clearInterval(pingTimer);
         if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
           setState(LIVE_STATES.RECONNECTING);
-          setLog('Reconectando con el servidor...');
+          setLog('Reconectando...');
         }
         setTimeout(connectSocket, 2000);
       };
     }
 
     document.getElementById('btnOpenPreview').addEventListener('click', async () => {
-      setLog('Solicitando cámara y micrófono...');
+      setLog('Abriendo cámara y micrófono...');
       try {
         await startLocalMedia();
         setState(LIVE_STATES.PREVIEW);
@@ -513,7 +661,7 @@
         if (currentState === LIVE_STATES.LIVE_HOST) {
           await syncHostStreamToPeers();
         }
-        setLog(`Cámara cambiada (${facingMode === 'user' ? 'frontal' : 'trasera'}).`);
+        setLog(`Cámara ${facingMode === 'user' ? 'frontal' : 'trasera'}.`);
       } catch (err) {
         setLog(`Aviso al cambiar cámara: ${err.message || err}`);
       }
@@ -534,7 +682,7 @@
     document.getElementById('btnLiveMic').addEventListener('click', handleToggleMic);
 
     document.getElementById('btnGoLive').addEventListener('click', async () => {
-      currentTitle = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
+      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
       if (!localStream) {
         try {
           await startLocalMedia();
@@ -544,7 +692,21 @@
         }
       }
       viewersCount = 0;
-      wsSend({ type: 'create-room', title: currentTitle });
+      likesCount = 0;
+      wsSend({ type: 'create-room', title, hostName: getNickname() });
+    });
+
+    document.getElementById('chatForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      wsSend({ type: 'chat-message', text });
+      input.value = '';
+    });
+
+    document.getElementById('btnLike').addEventListener('click', () => {
+      wsSend({ type: 'send-like' });
     });
 
     document.getElementById('btnCancelPreview').addEventListener('click', () => endSession(false));
