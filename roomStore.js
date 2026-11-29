@@ -3,8 +3,9 @@ export function sanitizeText(str, maxLen = 140) {
 }
 
 export class RoomStore {
-  constructor() {
-    // roomId -> { roomId, title, hostName, hostWs, viewers: Map<clientId, ws>, bannedIds: Set<string>, likesCount, createdAt }
+  constructor(repo = null) {
+    this.repo = repo;
+    // roomId -> { roomId, title, hostId, hostName, hostWs, viewers: Map<clientId, ws>, bannedIds: Set<string>, likesCount, peakViewers, createdAt }
     this.rooms = new Map();
   }
 
@@ -27,7 +28,7 @@ export class RoomStore {
     }));
   }
 
-  createRoom({ hostWs, title, hostName }) {
+  async createRoom({ hostWs, title, hostName }) {
     const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const cleanTitle = sanitizeText(title, 60) || 'Live en StarVibe';
     const cleanHost = sanitizeText(hostName, 24) || hostWs.displayName;
@@ -36,25 +37,47 @@ export class RoomStore {
     const room = {
       roomId,
       title: cleanTitle,
+      hostId: hostWs.clientId,
       hostName: cleanHost,
       hostWs,
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
+      peakViewers: 0,
       createdAt: Date.now()
     };
 
     this.rooms.set(roomId, room);
     hostWs.hostingRoomId = roomId;
+
+    if (this.repo) {
+      await this.repo.upsertUser({
+        userId: hostWs.clientId,
+        displayName: cleanHost,
+        role: 'host'
+      });
+      await this.repo.createRoomRecord({
+        roomId,
+        hostUserId: hostWs.clientId,
+        title: cleanTitle
+      });
+    }
+
     return room;
   }
 
-  joinRoom(roomId, viewerWs, viewerName) {
+  async joinRoom(roomId, viewerWs, viewerName) {
     const room = this.getRoom(roomId);
     if (!room || !room.hostWs || room.hostWs.readyState !== room.hostWs.OPEN) {
       return { ok: false, reason: 'not-found' };
     }
-    if (room.bannedIds.has(viewerWs.clientId)) {
+
+    let banned = room.bannedIds.has(viewerWs.clientId);
+    if (!banned && this.repo) {
+      banned = await this.repo.isBanned(room.roomId, viewerWs.clientId);
+      if (banned) room.bannedIds.add(viewerWs.clientId);
+    }
+    if (banned) {
       return { ok: false, reason: 'banned' };
     }
 
@@ -62,6 +85,22 @@ export class RoomStore {
     viewerWs.displayName = cleanName;
     viewerWs.joinedRoomId = room.roomId;
     room.viewers.set(viewerWs.clientId, viewerWs);
+    if (room.viewers.size > room.peakViewers) {
+      room.peakViewers = room.viewers.size;
+    }
+
+    if (this.repo) {
+      await this.repo.upsertUser({
+        userId: viewerWs.clientId,
+        displayName: cleanName,
+        role: 'viewer'
+      });
+      await this.repo.syncRoomMetrics({
+        roomId: room.roomId,
+        peakViewers: room.peakViewers,
+        totalLikes: room.likesCount
+      });
+    }
 
     return {
       ok: true,
@@ -71,13 +110,21 @@ export class RoomStore {
     };
   }
 
-  kickViewer(room, targetId) {
+  async kickViewer(room, targetId, bannedByUserId) {
     if (!room || !targetId) return null;
     room.bannedIds.add(targetId);
     const targetWs = room.viewers.get(targetId) || null;
     if (targetWs) {
       room.viewers.delete(targetId);
       targetWs.joinedRoomId = null;
+    }
+    if (this.repo) {
+      await this.repo.recordBan({
+        roomId: room.roomId,
+        targetUserId: targetId,
+        bannedByUserId,
+        reason: 'Expulsado por el anfitrion'
+      });
     }
     return { targetWs, viewersCount: room.viewers.size };
   }
@@ -88,7 +135,7 @@ export class RoomStore {
     return room.likesCount;
   }
 
-  removeClientFromRoom(ws) {
+  async removeClientFromRoom(ws) {
     const events = [];
     const hostingRoomId = ws.hostingRoomId;
     const joinedRoomId = ws.joinedRoomId;
@@ -101,6 +148,15 @@ export class RoomStore {
       });
       this.rooms.delete(hostingRoomId);
       ws.hostingRoomId = null;
+
+      if (this.repo) {
+        await this.repo.endRoomRecord({
+          roomId: hostingRoomId,
+          peakViewers: room.peakViewers,
+          totalLikes: room.likesCount
+        });
+      }
+
       events.push({ type: 'room-ended', roomId: hostingRoomId, viewers: affectedViewers });
       events.push({ type: 'rooms-changed' });
     }

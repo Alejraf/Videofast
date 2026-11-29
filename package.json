@@ -1,14 +1,15 @@
 {
   "name": "starvibe-live",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
-  "description": "StarVibe - Arquitectura modular lista para escalar a SFU y base de datos",
+  "description": "StarVibe - Persistencia Postgres + RoomStore modular + WebRtcMediaAdapter",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
     "express": "^4.21.2",
+    "pg": "^8.13.1",
     "ws": "^8.18.0"
   },
   "engines": {

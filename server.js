@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
+import { PostgresRepository } from './db/postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -12,7 +13,8 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 const PORT = process.env.PORT || 3000;
 
-const store = new RoomStore();
+const repo = new PostgresRepository();
+const store = new RoomStore(repo);
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
@@ -44,7 +46,8 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.4.0',
+    version: '1.5.0',
+    dbConnected: repo.enabled,
     activeRooms: store.activeCount,
     timestamp: new Date().toISOString()
   });
@@ -103,7 +106,7 @@ wss.on('connection', (ws) => {
   sendJson(ws, { type: 'welcome', clientId: ws.clientId, displayName: ws.displayName });
   sendJson(ws, { type: 'rooms-list', rooms: store.listPublicRooms() });
 
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -122,8 +125,8 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'create-room') {
-      handleStoreEvents(store.removeClientFromRoom(ws));
-      const room = store.createRoom({
+      handleStoreEvents(await store.removeClientFromRoom(ws));
+      const room = await store.createRoom({
         hostWs: ws,
         title: msg.title,
         hostName: msg.hostName
@@ -139,8 +142,8 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'join-room') {
-      handleStoreEvents(store.removeClientFromRoom(ws));
-      const res = store.joinRoom(msg.roomId, ws, msg.viewerName);
+      handleStoreEvents(await store.removeClientFromRoom(ws));
+      const res = await store.joinRoom(msg.roomId, ws, msg.viewerName);
       if (!res.ok) {
         sendJson(ws, {
           type: res.reason === 'banned' ? 'room-banned' : 'room-not-found',
@@ -215,7 +218,7 @@ wss.on('connection', (ws) => {
     if (msg.type === 'kick-viewer') {
       const room = store.getRoom(ws.hostingRoomId);
       if (!room || ws !== room.hostWs || !msg.targetId) return;
-      const kicked = store.kickViewer(room, msg.targetId);
+      const kicked = await store.kickViewer(room, msg.targetId, ws.clientId);
       if (kicked && kicked.targetWs) {
         sendJson(kicked.targetWs, { type: 'room-banned', roomId: room.roomId });
       }
@@ -227,7 +230,24 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // Capa de transporte media (intercambiable por SFU sin tocar salas/chat)
+    if (msg.type === 'report-user') {
+      const room = store.getRoom(ws.hostingRoomId || ws.joinedRoomId);
+      const reportedUserId = sanitizeText(msg.reportedUserId, 40);
+      const category = sanitizeText(msg.category, 40) || 'conducta';
+      const notes = sanitizeText(msg.notes, 200) || null;
+      if (reportedUserId && reportedUserId !== ws.clientId) {
+        await repo.createReport({
+          roomId: room ? room.roomId : null,
+          reporterUserId: ws.clientId,
+          reportedUserId,
+          category,
+          notes
+        });
+        sendJson(ws, { type: 'report-received', ok: true });
+      }
+      return;
+    }
+
     if (msg.type === 'webrtc-offer') {
       const room = store.getRoom(msg.roomId);
       if (room && room.hostWs && msg.viewerId) {
@@ -280,12 +300,16 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'leave-room' || msg.type === 'end-room') {
-      handleStoreEvents(store.removeClientFromRoom(ws));
+      handleStoreEvents(await store.removeClientFromRoom(ws));
     }
   });
 
-  ws.on('close', () => handleStoreEvents(store.removeClientFromRoom(ws)));
+  ws.on('close', async () => {
+    handleStoreEvents(await store.removeClientFromRoom(ws));
+  });
 });
+
+await repo.init();
 
 server.listen(PORT, () => {
   console.log(`StarVibe Live Server activo en puerto ${PORT}`);

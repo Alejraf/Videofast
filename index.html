@@ -94,8 +94,12 @@
     .chat-msg.system { color: #fbbf24; font-size: 0.76rem; }
     .chat-author { font-weight: 700; color: var(--accent); margin-right: 5px; }
     .chat-author.host { color: #f87171; }
+    .btn-mod {
+      margin-left: 6px; background: #27272a; color: #e4e4e7; border: none; border-radius: 6px;
+      padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
+    }
     .btn-kick {
-      margin-left: 6px; background: #7f1d1d; color: #fecaca; border: none; border-radius: 6px;
+      margin-left: 4px; background: #7f1d1d; color: #fecaca; border: none; border-radius: 6px;
       padding: 1px 6px; font-size: 0.68rem; cursor: pointer;
     }
 
@@ -130,7 +134,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
-        Arquitectura modular lista para escalar a SFU y base de datos (v1.4.0).
+        Persistencia lista para Postgres + Salas modulares + Baja latencia (v1.5.0).
       </p>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
@@ -201,11 +205,6 @@
       ENDED: 'ENDED'
     });
 
-    /**
-     * MediaAdapter: encapsula el transporte de video/audio.
-     * Hoy usa WebRTC P2P con STUN; a futuro puede intercambiarse por un SDK SFU (LiveKit/Agora)
-     * sin modificar el chat, los corazones ni la moderación.
-     */
     class WebRtcMediaAdapter {
       constructor({ videoEl, sendSignal, onRemoteStream }) {
         this.videoEl = videoEl;
@@ -515,6 +514,18 @@
       div.appendChild(author);
       div.appendChild(body);
 
+      if (senderId && senderId !== myClientId) {
+        const repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = 'btn-mod';
+        repBtn.textContent = 'Reportar';
+        repBtn.onclick = () => {
+          const reason = prompt('Motivo del reporte (ej. spam, acoso, contenido indebido):') || 'conducta';
+          wsSend({ type: 'report-user', reportedUserId: senderId, category: reason });
+        };
+        div.appendChild(repBtn);
+      }
+
       if (currentState === LIVE_STATES.LIVE_HOST && !isHost && senderId && senderId !== myClientId) {
         const kickBtn = document.createElement('button');
         kickBtn.type = 'button';
@@ -674,6 +685,8 @@
           endSession(false);
         } else if (msg.type === 'room-banned') {
           endSession(true, 'Fuiste expulsado de esta sala por el anfitrión.');
+        } else if (msg.type === 'report-received') {
+          appendChatSystem('Reporte enviado a moderación.');
         } else if (msg.type === 'viewer-joined') {
           viewersCount = msg.viewersCount || 1;
           updateRoomBadge();
