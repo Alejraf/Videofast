@@ -22,18 +22,28 @@ app.use(
   })
 );
 
-app.use(express.static(__dirname));
+app.use(
+  express.static(__dirname, {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      }
+    }
+  })
+);
 
 app.get('/health', (_req, res) => {
   res.status(200).json({
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
+    version: '1.1.1',
     timestamp: new Date().toISOString()
   });
 });
 
 app.get('*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 

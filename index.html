@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#09090b" />
   <title>StarVibe • En Vivo</title>
-  <link rel="manifest" href="/manifest.json" />
+  <link rel="manifest" href="./manifest.json" />
   <style>
     :root {
       --bg: #09090b;
@@ -56,7 +56,7 @@
       width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border);
       background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem;
     }
-    .status-bar { font-size: 0.82rem; color: var(--muted); text-align: center; padding: 6px; }
+    .status-bar { font-size: 0.82rem; color: var(--muted); text-align: center; padding: 6px; word-break: break-word; }
   </style>
 </head>
 <body>
@@ -66,18 +66,16 @@
   </header>
 
   <main>
-    <!-- VISTA 1: IDLE (PANTALLA PRINCIPAL SOLO LIVES) -->
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Salas en Vivo</h2>
       <p style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
         Fase 1: Prueba de ciclo de vida, cámara, micrófono, reconexión y cierre limpio.
       </p>
-      <button id="btnOpenPreview" class="btn btn-primary">Iniciar Live</button>
+      <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
       <div style="height:10px;"></div>
-      <button id="btnJoinDemo" class="btn btn-secondary">Entrar como Espectador (Sala Demo)</button>
+      <button id="btnJoinDemo" class="btn btn-secondary" type="button">Entrar como Espectador (Sala Demo)</button>
     </section>
 
-    <!-- VISTA 2: PREVIEW Y SALA EN VIVO -->
     <section id="viewStage" class="panel hidden">
       <div class="video-box">
         <video id="videoPreview" autoplay playsinline muted></video>
@@ -109,7 +107,6 @@
       </div>
     </section>
 
-    <!-- VISTA 3: RESUMEN DE CIERRE -->
     <section id="viewEnded" class="panel hidden">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisión finalizada</h2>
       <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">
@@ -118,11 +115,18 @@
       <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
     </section>
 
-    <div id="statusLog" class="status-bar">Listo para validar Fase 1 en 2 dispositivos.</div>
+    <div id="statusLog" class="status-bar">Listo para validar Fase 1 en 2 dispositivos (v1.1.1).</div>
   </main>
 
-  <script type="module">
-    import { StarVibeLiveManager, LIVE_STATES } from '/src/liveManager.js';
+  <script>
+    const LIVE_STATES = Object.freeze({
+      IDLE: 'IDLE',
+      PREVIEW: 'PREVIEW',
+      LIVE_HOST: 'LIVE_HOST',
+      LIVE_VIEWER: 'LIVE_VIEWER',
+      RECONNECTING: 'RECONNECTING',
+      ENDED: 'ENDED'
+    });
 
     const stateBadge = document.getElementById('stateBadge');
     const statusLog = document.getElementById('statusLog');
@@ -135,94 +139,217 @@
     const liveTag = document.getElementById('liveTag');
     const roomTag = document.getElementById('roomTag');
 
-    const manager = new StarVibeLiveManager({
-      onStateChange: ({ current, roomId, recovered }) => {
-        stateBadge.textContent = `ESTADO: ${current}`;
-        viewIdle.classList.toggle('hidden', current !== LIVE_STATES.IDLE);
-        viewEnded.classList.toggle('hidden', current !== LIVE_STATES.ENDED);
-        const inStage = [LIVE_STATES.PREVIEW, LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER, LIVE_STATES.RECONNECTING].includes(current);
-        viewStage.classList.toggle('hidden', !inStage);
+    let currentState = LIVE_STATES.IDLE;
+    let localStream = null;
+    let facingMode = 'user';
+    let micEnabled = true;
+    let roomId = null;
+    let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    const maxReconnectAttempts = 5;
 
-        previewForm.classList.toggle('hidden', current !== LIVE_STATES.PREVIEW);
-        liveControls.classList.toggle('hidden', current === LIVE_STATES.PREVIEW);
+    function setLog(msg) {
+      statusLog.textContent = msg;
+    }
 
-        if (current === LIVE_STATES.PREVIEW) {
-          liveTag.textContent = 'VISTA PREVIA';
-          roomTag.textContent = 'Configura tu sala';
-        } else if (current === LIVE_STATES.LIVE_HOST) {
-          liveTag.textContent = 'EN VIVO • ANFITRIÓN';
-          roomTag.textContent = roomId || 'Sala activa';
-        } else if (current === LIVE_STATES.LIVE_VIEWER) {
-          liveTag.textContent = 'EN VIVO • ESPECTADOR';
-          roomTag.textContent = roomId || 'Sala demo';
-        } else if (current === LIVE_STATES.RECONNECTING) {
-          liveTag.textContent = 'RECONECTANDO...';
-          roomTag.textContent = 'Verificando red';
-        }
+    function updateMicLabels() {
+      const label = micEnabled ? 'Mic: Activo' : 'Mic: Silenciado';
+      document.getElementById('btnToggleMic').textContent = label;
+      document.getElementById('btnLiveMic').textContent = label;
+    }
 
-        if (recovered) {
-          statusLog.textContent = 'Conexión restablecida correctamente.';
+    function setState(newState, { recovered = false } = {}) {
+      currentState = newState;
+      stateBadge.textContent = `ESTADO: ${currentState}`;
+
+      viewIdle.classList.toggle('hidden', currentState !== LIVE_STATES.IDLE);
+      viewEnded.classList.toggle('hidden', currentState !== LIVE_STATES.ENDED);
+      const inStage = [
+        LIVE_STATES.PREVIEW,
+        LIVE_STATES.LIVE_HOST,
+        LIVE_STATES.LIVE_VIEWER,
+        LIVE_STATES.RECONNECTING
+      ].includes(currentState);
+      viewStage.classList.toggle('hidden', !inStage);
+
+      previewForm.classList.toggle('hidden', currentState !== LIVE_STATES.PREVIEW);
+      liveControls.classList.toggle('hidden', currentState === LIVE_STATES.PREVIEW);
+
+      if (currentState === LIVE_STATES.PREVIEW) {
+        liveTag.textContent = 'VISTA PREVIA';
+        roomTag.textContent = 'Configura tu sala';
+      } else if (currentState === LIVE_STATES.LIVE_HOST) {
+        liveTag.textContent = 'EN VIVO • ANFITRIÓN';
+        roomTag.textContent = roomId || 'Sala activa';
+      } else if (currentState === LIVE_STATES.LIVE_VIEWER) {
+        liveTag.textContent = 'EN VIVO • ESPECTADOR';
+        roomTag.textContent = roomId || 'Sala demo';
+      } else if (currentState === LIVE_STATES.RECONNECTING) {
+        liveTag.textContent = 'RECONECTANDO...';
+        roomTag.textContent = 'Verificando red';
+      }
+
+      if (recovered) {
+        setLog('Conexión restablecida correctamente.');
+      }
+    }
+
+    function releaseMedia() {
+      if (localStream) {
+        localStream.getTracks().forEach((track) => {
+          try { track.stop(); } catch (_) {}
+        });
+        localStream = null;
+      }
+      videoEl.srcObject = null;
+    }
+
+    async function startLocalMedia() {
+      releaseMedia();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Este navegador o WebView no permite cámara/micrófono aquí.');
+      }
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facingMode } },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (_) {
+        localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      }
+
+      localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
+      videoEl.srcObject = localStream;
+      await videoEl.play().catch(() => {});
+      return localStream;
+    }
+
+    async function switchCamera() {
+      if (currentState !== LIVE_STATES.PREVIEW && currentState !== LIVE_STATES.LIVE_HOST) return;
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      try {
+        await startLocalMedia();
+        setLog(`Cámara cambiada (${facingMode === 'user' ? 'frontal' : 'trasera'}).`);
+      } catch (err) {
+        setLog(`Aviso al cambiar cámara: ${err.message || err}`);
+      }
+    }
+
+    function toggleMic() {
+      micEnabled = !micEnabled;
+      if (localStream) {
+        localStream.getAudioTracks().forEach((t) => { t.enabled = micEnabled; });
+      }
+      updateMicLabels();
+      setLog(micEnabled ? 'Micrófono activado.' : 'Micrófono silenciado.');
+    }
+
+    function endSession(showSummary = true) {
+      clearTimeout(reconnectTimer);
+      releaseMedia();
+      roomId = null;
+      reconnectAttempts = 0;
+      setState(showSummary ? LIVE_STATES.ENDED : LIVE_STATES.IDLE);
+      if (showSummary) {
+        setLog('Sala cerrada y cámara/micrófono liberados.');
+      } else {
+        setLog('Listo para validar Fase 1 en 2 dispositivos (v1.1.1).');
+      }
+    }
+
+    function handleDisconnect() {
+      const targetRole = currentState;
+      setState(LIVE_STATES.RECONNECTING);
+      setLog('Conexión perdida. Intentando reconectar...');
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        if (!navigator.onLine) {
+          reconnectAttempts += 1;
+          if (reconnectAttempts >= maxReconnectAttempts) {
+            setLog('Sin conexión tras varios intentos. Sala cerrada.');
+            endSession(true);
+            return;
+          }
+          handleDisconnect();
+          return;
         }
-      },
-      onError: ({ message }) => {
-        statusLog.textContent = `Aviso: ${message}`;
-      },
-      onStatsUpdate: ({ micEnabled }) => {
-        if (typeof micEnabled === 'boolean') {
-          const label = micEnabled ? 'Mic: Activo' : 'Mic: Silenciado';
-          document.getElementById('btnToggleMic').textContent = label;
-          document.getElementById('btnLiveMic').textContent = label;
-        }
+        reconnectAttempts = 0;
+        setState(targetRole, { recovered: true });
+      }, 2500);
+    }
+
+    window.addEventListener('offline', () => {
+      if (currentState === LIVE_STATES.LIVE_HOST || currentState === LIVE_STATES.LIVE_VIEWER) {
+        handleDisconnect();
       }
     });
 
-    document.getElementById('btnOpenPreview').onclick = async () => {
-      const stream = await manager.enterPreview();
-      videoEl.srcObject = stream;
-      statusLog.textContent = 'Vista previa activa.';
-    };
-
-    document.getElementById('btnSwitchCam').onclick = async () => {
-      const stream = await manager.switchCamera();
-      if (stream) videoEl.srcObject = stream;
-    };
-    document.getElementById('btnLiveCam').onclick = async () => {
-      const stream = await manager.switchCamera();
-      if (stream) videoEl.srcObject = stream;
-    };
-
-    document.getElementById('btnToggleMic').onclick = () => manager.toggleMic();
-    document.getElementById('btnLiveMic').onclick = () => manager.toggleMic();
-
-    document.getElementById('btnGoLive').onclick = async () => {
-      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
-      await manager.startBroadcast({ title });
-      statusLog.textContent = `Transmitiendo: ${title}`;
-    };
-
-    document.getElementById('btnCancelPreview').onclick = () => {
-      videoEl.srcObject = null;
-      manager.resetToIdle();
-      statusLog.textContent = 'Vista previa cancelada y cámara liberada.';
-    };
-
-    document.getElementById('btnJoinDemo').onclick = () => {
-      videoEl.srcObject = null;
-      manager.joinAsViewer({ roomId: 'sala_demo_01' });
-      statusLog.textContent = 'Conectado como espectador.';
-    };
-
-    document.getElementById('btnEndLive').onclick = () => {
-      if (confirm('¿Seguro que deseas salir o finalizar la transmisión?')) {
-        videoEl.srcObject = null;
-        manager.endSession({ showSummary: true });
-        statusLog.textContent = 'Sala cerrada sin procesos activos.';
+    window.addEventListener('online', () => {
+      if (currentState === LIVE_STATES.RECONNECTING) {
+        clearTimeout(reconnectTimer);
+        reconnectAttempts = 0;
+        setState(LIVE_STATES.LIVE_VIEWER, { recovered: true });
       }
-    };
+    });
 
-    document.getElementById('btnBackHome').onclick = () => {
-      manager.resetToIdle();
-    };
+    window.addEventListener('beforeunload', releaseMedia);
+
+    document.getElementById('btnOpenPreview').addEventListener('click', async () => {
+      setLog('Solicitando cámara y micrófono...');
+      try {
+        await startLocalMedia();
+        setState(LIVE_STATES.PREVIEW);
+        setLog('Vista previa activa.');
+      } catch (err) {
+        releaseMedia();
+        setState(LIVE_STATES.IDLE);
+        setLog(`No se pudo abrir vista previa: ${err.message || err}`);
+      }
+    });
+
+    document.getElementById('btnJoinDemo').addEventListener('click', () => {
+      releaseMedia();
+      roomId = 'sala_demo_01';
+      reconnectAttempts = 0;
+      setState(LIVE_STATES.LIVE_VIEWER);
+      setLog('Conectado como espectador en Sala Demo.');
+    });
+
+    document.getElementById('btnSwitchCam').addEventListener('click', switchCamera);
+    document.getElementById('btnLiveCam').addEventListener('click', switchCamera);
+    document.getElementById('btnToggleMic').addEventListener('click', toggleMic);
+    document.getElementById('btnLiveMic').addEventListener('click', toggleMic);
+
+    document.getElementById('btnGoLive').addEventListener('click', async () => {
+      const title = document.getElementById('inputTitle').value.trim() || 'Live en StarVibe';
+      if (!localStream) {
+        try {
+          await startLocalMedia();
+        } catch (err) {
+          setLog(`No se pudo iniciar transmisión: ${err.message || err}`);
+          return;
+        }
+      }
+      roomId = `live_${Date.now()}`;
+      reconnectAttempts = 0;
+      setState(LIVE_STATES.LIVE_HOST);
+      setLog(`Transmitiendo: ${title}`);
+    });
+
+    document.getElementById('btnCancelPreview').addEventListener('click', () => {
+      endSession(false);
+    });
+
+    document.getElementById('btnEndLive').addEventListener('click', () => {
+      if (confirm('¿Seguro que deseas salir o finalizar la transmisión?')) {
+        endSession(true);
+      }
+    });
+
+    document.getElementById('btnBackHome').addEventListener('click', () => {
+      endSession(false);
+    });
   </script>
 </body>
 </html>
