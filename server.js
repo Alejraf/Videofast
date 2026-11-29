@@ -36,7 +36,6 @@ app.use(
   })
 );
 
-// rooms: roomId -> { roomId, title, hostWs, hostName, viewers: Map<clientId, ws>, bannedIds: Set<string>, createdAt }
 const rooms = new Map();
 
 app.get('/health', (_req, res) => {
@@ -44,7 +43,7 @@ app.get('/health', (_req, res) => {
     ok: true,
     service: 'starvibe-live',
     mode: 'lives-only',
-    version: '1.3.0',
+    version: '1.3.1',
     activeRooms: rooms.size,
     timestamp: new Date().toISOString()
   });
@@ -217,7 +216,7 @@ wss.on('connection', (ws) => {
       if (!room) return;
 
       const now = Date.now();
-      if (now - ws.lastChatAt < 700) return; // Anti-spam básico
+      if (now - ws.lastChatAt < 500) return;
       ws.lastChatAt = now;
 
       const text = sanitizeText(msg.text, 140);
@@ -235,9 +234,9 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'send-like') {
-      const targetRoomId = ws.hostingRoomId || ws.joinedRoomId;
+      const targetRoomId = ws.joinedRoomId;
       const room = targetRoomId ? rooms.get(targetRoomId) : null;
-      if (!room) return;
+      if (!room || ws === room.hostWs) return;
       broadcastToRoom(room, {
         type: 'room-like',
         senderName: ws.displayName

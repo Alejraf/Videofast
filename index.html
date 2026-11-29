@@ -61,7 +61,21 @@
       background: #000000b5; color: #fff; font-size: 0.76rem; padding: 4px 10px; border-radius: 999px;
     }
 
-    /* Chat superpuesto en el live */
+    /* Efecto flotante de corazones */
+    .hearts-layer {
+      position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4;
+    }
+    .floating-heart {
+      position: absolute; bottom: 72px; right: 20px; font-size: 1.55rem;
+      animation: floatHeart 1.55s ease-out forwards;
+      filter: drop-shadow(0 2px 6px rgba(0,0,0,0.5));
+    }
+    @keyframes floatHeart {
+      0% { transform: translateY(0) scale(0.75) translateX(0); opacity: 0.95; }
+      40% { transform: translateY(-65px) scale(1.12) translateX(-8px); opacity: 1; }
+      100% { transform: translateY(-170px) scale(1.25) translateX(10px); opacity: 0; }
+    }
+
     .chat-overlay {
       position: absolute; left: 10px; right: 10px; bottom: 10px;
       display: flex; flex-direction: column; gap: 6px; z-index: 6;
@@ -97,7 +111,7 @@
       border: none; border-radius: 999px; padding: 9px 13px; font-weight: 700; font-size: 0.84rem; cursor: pointer;
     }
     .btn-send { background: var(--accent); color: #09090b; }
-    .btn-like { background: rgba(239, 68, 68, 0.9); color: #fff; }
+    .btn-like { background: rgba(239, 68, 68, 0.92); color: #fff; }
 
     .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
     input[type="text"].field {
@@ -117,7 +131,7 @@
     <section id="viewIdle" class="panel">
       <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
       <p style="font-size:0.84rem; color:var(--muted); margin-bottom:12px;">
-        Baja latencia activada + Chat en tiempo real (v1.3.0).
+        Baja latencia + Chat en vivo + Efecto de corazones (v1.3.1).
       </p>
       <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
       <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar Live</button>
@@ -129,6 +143,7 @@
     <section id="viewStage" class="panel hidden">
       <div class="video-box">
         <video id="videoStage" autoplay playsinline></video>
+        <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
           <span id="liveTag" class="pill-live">VISTA PREVIA</span>
           <span id="roomTag" class="pill-info">0 viendo • ❤️ 0</span>
@@ -191,8 +206,7 @@
       iceCandidatePoolSize: 4,
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' }
+        { urls: 'stun:stun1.l.google.com:19302' }
       ]
     };
 
@@ -206,6 +220,8 @@
     const hostMediaControls = document.getElementById('hostMediaControls');
     const chatOverlay = document.getElementById('chatOverlay');
     const chatFeed = document.getElementById('chatFeed');
+    const heartsLayer = document.getElementById('heartsLayer');
+    const btnLike = document.getElementById('btnLike');
     const videoEl = document.getElementById('videoStage');
     const liveTag = document.getElementById('liveTag');
     const roomTag = document.getElementById('roomTag');
@@ -249,6 +265,18 @@
         liveTag.textContent = 'RECONECTANDO';
         roomTag.textContent = 'Verificando red';
       }
+    }
+
+    function spawnHeartEffect() {
+      const el = document.createElement('div');
+      el.className = 'floating-heart';
+      const icons = ['❤️', '💖', '🧡'];
+      el.textContent = icons[Math.floor(Math.random() * icons.length)];
+      el.style.right = `${14 + Math.floor(Math.random() * 44)}px`;
+      heartsLayer.appendChild(el);
+      setTimeout(() => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 1600);
     }
 
     function appendChatSystem(text) {
@@ -311,6 +339,7 @@
       liveControls.classList.toggle('hidden', currentState === LIVE_STATES.PREVIEW);
       hostMediaControls.classList.toggle('hidden', currentState !== LIVE_STATES.LIVE_HOST);
       chatOverlay.classList.toggle('hidden', ![LIVE_STATES.LIVE_HOST, LIVE_STATES.LIVE_VIEWER].includes(currentState));
+      btnLike.classList.toggle('hidden', currentState === LIVE_STATES.LIVE_HOST);
 
       updateRoomBadge();
     }
@@ -342,13 +371,12 @@
         throw new Error('Navegador o WebView sin soporte de cámara/micrófono.');
       }
 
-      // Perfil optimizado para baja latencia móvil (evita saturar subida y búfer)
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 640, max: 960 },
-            height: { ideal: 360, max: 540 },
+            width: { ideal: 480, max: 640 },
+            height: { ideal: 270, max: 360 },
             frameRate: { ideal: 24, max: 30 }
           },
           audio: {
@@ -374,7 +402,8 @@
         if (sender.track && sender.track.kind === 'video') {
           const params = sender.getParameters();
           if (!params.encodings) params.encodings = [{}];
-          params.encodings[0].maxBitrate = 750000; // 750 kbps estable para móvil
+          params.encodings[0].maxBitrate = 550000;
+          params.encodings[0].maxFramerate = 24;
           sender.setParameters(params).catch(() => {});
         }
       });
@@ -488,7 +517,7 @@
         if (event.streams && event.streams[0]) {
           videoEl.srcObject = event.streams[0];
           videoEl.play().catch(() => {});
-          setLog('En vivo (baja latencia activa).');
+          setLog('En vivo.');
         }
       };
 
@@ -516,6 +545,7 @@
       releaseMedia();
       closePeerConnections();
       chatFeed.innerHTML = '';
+      heartsLayer.innerHTML = '';
       currentRoomId = roomId;
       viewersCount = 1;
       likesCount = 0;
@@ -533,6 +563,7 @@
       closePeerConnections();
       releaseMedia();
       chatFeed.innerHTML = '';
+      heartsLayer.innerHTML = '';
       currentRoomId = null;
       viewersCount = 0;
       likesCount = 0;
@@ -574,6 +605,7 @@
         } else if (msg.type === 'room-created') {
           currentRoomId = msg.roomId;
           chatFeed.innerHTML = '';
+          heartsLayer.innerHTML = '';
           likesCount = 0;
           setState(LIVE_STATES.LIVE_HOST);
           appendChatSystem('Sala en vivo iniciada. El chat está activo.');
@@ -610,6 +642,7 @@
         } else if (msg.type === 'room-like') {
           likesCount += 1;
           updateRoomBadge();
+          spawnHeartEffect();
         } else if (msg.type === 'webrtc-offer') {
           await handleViewerOffer(msg.roomId, msg.sdp);
         } else if (msg.type === 'webrtc-answer') {
@@ -705,8 +738,10 @@
       input.value = '';
     });
 
-    document.getElementById('btnLike').addEventListener('click', () => {
-      wsSend({ type: 'send-like' });
+    btnLike.addEventListener('click', () => {
+      if (currentState === LIVE_STATES.LIVE_VIEWER) {
+        wsSend({ type: 'send-like' });
+      }
     });
 
     document.getElementById('btnCancelPreview').addEventListener('click', () => endSession(false));
