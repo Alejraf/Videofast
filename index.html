@@ -103,7 +103,7 @@
           <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
           <div class="game-preview-sub">Al tocar "Transmitir ahora", Android capturará tu pantalla en vivo hacia tus espectadores y mostrará alertas flotantes encima del juego.</div>
         </div>
-        <div id="remoteAudioBin" class="hidden"></div>
+        <div id="remoteAudioBin" style="position:fixed;left:-9999px;width:1px;height:1px;overflow:hidden;"></div>
         <div id="giftBannerLayer" class="gift-banner-layer"></div>
         <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
@@ -168,6 +168,12 @@
   </main>
 
   <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+
     const LIVE_STATES = Object.freeze({ IDLE: 'IDLE', PREVIEW: 'PREVIEW', LIVE_HOST: 'LIVE_HOST', LIVE_VIEWER: 'LIVE_VIEWER', ENDED: 'ENDED' });
     const STREAM_TYPES = Object.freeze({ CAMERA: 'camera', GAME: 'game' });
     const DEFAULT_GIFTS = [
@@ -199,13 +205,15 @@
     };
 
     class StarVibeMediaSession {
-      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onStatus }) {
+      constructor({ videoEl, audioBinEl, sendSignal, onRemoteStream, onAudioBlocked, onStatus }) {
         this.videoEl = videoEl;
         this.audioBinEl = audioBinEl;
         this.sendSignal = sendSignal;
         this.onRemoteStream = onRemoteStream;
+        this.onAudioBlocked = onAudioBlocked || (() => {});
         this.onStatus = onStatus || (() => {});
         this.localStream = null;
+        this.micStream = null;
         this.facingMode = 'user';
         this.micEnabled = true;
         this.streamType = STREAM_TYPES.CAMERA;
@@ -240,6 +248,35 @@
         }
       }
 
+      async _captureDedicatedMicTrack() {
+        const existing = this.micStream?.getAudioTracks?.()?.[0];
+        if (existing && existing.readyState === 'live') {
+          existing.enabled = this.micEnabled;
+          return existing;
+        }
+        if (this.micStream) {
+          this.micStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+          this.micStream = null;
+        }
+        if (!navigator.mediaDevices?.getUserMedia) return null;
+        for (const constraints of [
+          { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false },
+          { audio: true, video: false }
+        ]) {
+          try {
+            const s = await navigator.mediaDevices.getUserMedia(constraints);
+            const track = s.getAudioTracks()[0];
+            if (track && track.readyState === 'live') {
+              track.enabled = this.micEnabled;
+              this.micStream = s;
+              return track;
+            }
+            s.getTracks().forEach((t) => t.stop());
+          } catch (_) {}
+        }
+        return null;
+      }
+
       startNativeGameCapture({ roomId, gameName, title, lkCreds }) {
         if (!this.hasNativeGameBridge()) {
           this.onStatus('Modo Juego requiere abrir StarVibe desde la app Android instalada.');
@@ -270,13 +307,8 @@
         this.gameCanvas = canvas;
 
         const stream = canvas.captureStream(15);
-        try {
-          const micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          micStream.getAudioTracks().forEach((t) => {
-            t.enabled = this.micEnabled;
-            stream.addTrack(t);
-          });
-        } catch (_) {}
+        const micTrack = await this._captureDedicatedMicTrack();
+        if (micTrack) stream.addTrack(micTrack);
 
         this.localStream = stream;
 
@@ -341,20 +373,20 @@
         } catch (_) {}
       }
 
-      async _ensureAudioTrackOnStream(stream) {
-        if (!stream) return stream;
-        if (stream.getAudioTracks().length === 0) {
-          try {
-            const aStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            aStream.getAudioTracks().forEach((t) => stream.addTrack(t));
-          } catch (_) {}
+      async _attachLocalVideo(videoStream) {
+        const combined = new MediaStream();
+        videoStream.getVideoTracks().forEach((t) => combined.addTrack(t));
+        const micTrack = await this._captureDedicatedMicTrack();
+        if (micTrack) {
+          combined.addTrack(micTrack);
+        } else {
+          videoStream.getAudioTracks().forEach((t) => {
+            t.enabled = this.micEnabled;
+            combined.addTrack(t);
+          });
         }
-        stream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
-        return stream;
-      }
+        this.localStream = combined;
 
-      async _attachLocalVideo(stream) {
-        this.localStream = await this._ensureAudioTrackOnStream(stream);
         if (this.videoEl) {
           this.videoEl.muted = true;
           this.videoEl.playsInline = true;
@@ -404,17 +436,15 @@
           if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             throw new Error('Tu dispositivo o navegador no permite acceso a cámara.');
           }
-          this.releaseWebMediaOnly();
+          this.releaseWebMediaOnly({ keepMic: true });
           await new Promise((r) => setTimeout(r, 180));
 
           const f = this.facingMode === 'environment' ? 'environment' : 'user';
           const deviceId = await this._findDeviceIdForFacing(f);
           const attempts = [
-            { video: { facingMode: { ideal: f }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true },
-            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: true }] : []),
-            { video: { facingMode: f }, audio: true },
+            { video: { facingMode: { ideal: f }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: false }] : []),
             { video: { facingMode: f }, audio: false },
-            { video: true, audio: true },
             { video: true, audio: false }
           ];
           let lastErr = null;
@@ -452,7 +482,7 @@
           const prevRoomId = this.roomId;
 
           if (this.localStream) {
-            this.localStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+            this.localStream.getVideoTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
             this.localStream = null;
           }
           await new Promise((r) => setTimeout(r, 180));
@@ -461,9 +491,9 @@
           const deviceId = await this._findDeviceIdForFacing(f);
           let s = null;
           for (const c of [
-            { video: { facingMode: { ideal: f } }, audio: true },
-            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: true }] : []),
-            { video: true, audio: true }
+            { video: { facingMode: { ideal: f } }, audio: false },
+            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: false }] : []),
+            { video: true, audio: false }
           ]) {
             try {
               s = await navigator.mediaDevices.getUserMedia(c);
@@ -491,11 +521,6 @@
               for (const pub of this.lkRoom.localParticipant.videoTrackPublications.values()) {
                 if (pub.track) await pub.track.replaceTrack(newV).catch(() => {});
               }
-              if (newA) {
-                for (const pub of this.lkRoom.localParticipant.audioTrackPublications.values()) {
-                  if (pub.track) await pub.track.replaceTrack(newA).catch(() => {});
-                }
-              }
             }
           }
           return this.localStream;
@@ -507,7 +532,15 @@
       toggleMic() {
         this.micEnabled = !this.micEnabled;
         if (this.localStream) this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
-        if (this.lkRoom?.localParticipant) this.lkRoom.localParticipant.setMicrophoneEnabled(this.micEnabled).catch(() => {});
+        if (this.micStream) this.micStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        if (this.lkRoom?.localParticipant) {
+          for (const pub of this.lkRoom.localParticipant.audioTrackPublications.values()) {
+            if (pub.track) {
+              if (this.micEnabled) pub.track.unmute().catch(() => {});
+              else pub.track.mute().catch(() => {});
+            }
+          }
+        }
         return this.micEnabled;
       }
 
@@ -525,6 +558,19 @@
         }
       }
 
+      _attachRemoteAudioTrack(track) {
+        if (!this.audioBinEl) return;
+        const audioEl = track.attach();
+        audioEl.autoplay = true;
+        audioEl.playsInline = true;
+        audioEl.muted = false;
+        audioEl.volume = 1.0;
+        this.audioBinEl.appendChild(audioEl);
+        audioEl.play().catch(() => {
+          this.onAudioBlocked();
+        });
+      }
+
       async connectLiveKit({ wsUrl, token, isHost }) {
         if (!window.LivekitClient || !wsUrl || !token) return false;
         try {
@@ -532,7 +578,7 @@
           this.lkRoom = room;
           const remoteStream = new MediaStream();
 
-          room.on(window.LivekitClient.RoomEvent.TrackSubscribed, (track) => {
+          const handleSub = (track) => {
             if (track.kind === 'video') {
               remoteStream.getVideoTracks().forEach((t) => remoteStream.removeTrack(t));
               remoteStream.addTrack(track.mediaStreamTrack);
@@ -540,27 +586,43 @@
             } else if (track.kind === 'audio') {
               remoteStream.getAudioTracks().forEach((t) => remoteStream.removeTrack(t));
               remoteStream.addTrack(track.mediaStreamTrack);
-              if (this.audioBinEl) {
-                const audioEl = track.attach();
-                audioEl.autoplay = true;
-                audioEl.playsInline = true;
-                this.audioBinEl.innerHTML = '';
-                this.audioBinEl.appendChild(audioEl);
-                audioEl.play().catch(() => {});
-              }
+              this._attachRemoteAudioTrack(track);
               this.onRemoteStream(remoteStream);
             }
+          };
+
+          room.on(window.LivekitClient.RoomEvent.TrackSubscribed, handleSub);
+          room.on(window.LivekitClient.RoomEvent.AudioPlaybackStatusChanged, () => {
+            if (!room.canPlaybackAudio) this.onAudioBlocked();
           });
 
           await room.connect(wsUrl, token);
 
+          if (!isHost) {
+            room.remoteParticipants.forEach((p) => {
+              p.trackPublications.forEach((pub) => {
+                if (pub.isSubscribed && pub.track) handleSub(pub.track);
+              });
+            });
+            try { await room.startAudio(); } catch (_) { this.onAudioBlocked(); }
+          }
+
           if (isHost && this.localStream) {
-            this.localStream = await this._ensureAudioTrackOnStream(this.localStream);
-            for (const track of this.localStream.getTracks()) {
-              await room.localParticipant.publishTrack(track);
+            const vTracks = this.localStream.getVideoTracks();
+            for (const vt of vTracks) {
+              await room.localParticipant.publishTrack(vt);
             }
-            if (this.localStream.getAudioTracks().length === 0) {
-              try { await room.localParticipant.setMicrophoneEnabled(this.micEnabled); } catch (_) {}
+            let aTrack = this.localStream.getAudioTracks()[0];
+            if (!aTrack || aTrack.readyState !== 'live') {
+              aTrack = await this._captureDedicatedMicTrack();
+              if (aTrack) this.localStream.addTrack(aTrack);
+            }
+            if (aTrack && aTrack.readyState === 'live') {
+              aTrack.enabled = this.micEnabled;
+              await room.localParticipant.publishTrack(aTrack, {
+                name: 'microphone',
+                source: window.LivekitClient.Track.Source.Microphone
+              });
             }
           }
           this.sfuActive = true;
@@ -615,9 +677,19 @@
         if (pc && msg.candidate) { try { await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)); } catch (_) {} }
       }
 
-      releaseWebMediaOnly() {
+      releaseWebMediaOnly({ keepMic = false } = {}) {
         this.stopGameCanvasPump();
-        if (this.localStream) { this.localStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} }); this.localStream = null; }
+        if (this.localStream) {
+          this.localStream.getTracks().forEach((t) => {
+            if (keepMic && t.kind === 'audio') return;
+            try { t.stop(); } catch (_) {}
+          });
+          this.localStream = null;
+        }
+        if (!keepMic && this.micStream) {
+          this.micStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+          this.micStream = null;
+        }
         if (this.videoEl?.srcObject) { try { this.videoEl.pause(); this.videoEl.srcObject = null; } catch (_) {} }
         if (this.audioBinEl) this.audioBinEl.innerHTML = '';
         this.hostPeers.forEach((pc) => { try { pc.close(); } catch (_) {} });
@@ -628,7 +700,7 @@
       }
 
       releaseAll({ stopGame = false } = {}) {
-        this.releaseWebMediaOnly();
+        this.releaseWebMediaOnly({ keepMic: false });
         if (stopGame) {
           this.stopNativeGameStream();
         }
@@ -681,6 +753,11 @@
           els.btnUnmuteViewer.classList.remove('hidden');
         });
         setStatus('Recibiendo transmisión en vivo.');
+      },
+      onAudioBlocked: () => {
+        if (!isHostRoom && appState === LIVE_STATES.LIVE_VIEWER) {
+          els.btnUnmuteViewer.classList.remove('hidden');
+        }
       },
       onStatus: (m) => setStatus(m)
     });
@@ -785,6 +862,10 @@
           els.gamePreviewBox.classList.add('hidden');
           els.videoStage.muted = false;
           els.videoStage.volume = 1.0;
+          try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            if (ctx.state === 'suspended') ctx.resume();
+          } catch (_) {}
           roomStats = { viewers: r.viewersCount || 0, likes: r.likesCount || 0, coins: r.giftCoins || 0 };
           updateRoomTag(); setAppState(LIVE_STATES.LIVE_VIEWER);
           sendWs({ type: 'join-room', roomId: r.roomId, viewerName: nick || undefined });
@@ -829,9 +910,10 @@
           setStatus(started ? 'Autoriza "Iniciar ahora" en Android y abre tu juego.' : 'No se pudo iniciar la captura de pantalla.');
         } else {
           const connectedSfu = lk.sfuEnabled ? await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: true }) : false;
-          const hasAudio = (media.localStream?.getAudioTracks()?.length || 0) > 0;
+          const aTrack = media.localStream?.getAudioTracks?.()?.[0];
+          const hasLiveAudio = Boolean(aTrack && aTrack.readyState === 'live');
           setStatus(connectedSfu
-            ? (hasAudio ? '¡En vivo con cámara y audio (LiveKit)!' : '¡En vivo con cámara (sin micrófono)!')
+            ? (hasLiveAudio ? '¡En vivo con cámara y audio (LiveKit)!' : '¡En vivo con cámara (micrófono no detectado)!')
             : '¡En vivo con cámara (WebRTC)!');
         }
         return;
@@ -843,9 +925,6 @@
         const lk = await media.fetchLiveKitToken({ roomId: msg.roomId, userId, displayName: nick });
         if (lk.sfuEnabled) {
           await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: false });
-          if (media.lkRoom && typeof media.lkRoom.startAudio === 'function') {
-            media.lkRoom.startAudio().catch(() => {});
-          }
         }
         setStatus(`Conectado a "${msg.title || 'Live'}"`); return;
       }
@@ -924,7 +1003,7 @@
       if (media.lkRoom && typeof media.lkRoom.startAudio === 'function') {
         media.lkRoom.startAudio().catch(() => {});
       }
-      els.remoteAudioBin.querySelectorAll('audio').forEach((a) => { a.muted = false; a.play().catch(() => {}); });
+      els.remoteAudioBin.querySelectorAll('audio').forEach((a) => { a.muted = false; a.volume = 1.0; a.play().catch(() => {}); });
       els.btnUnmuteViewer.classList.add('hidden');
     });
 
@@ -935,7 +1014,11 @@
       setAppState(LIVE_STATES.PREVIEW);
       applyStreamModeUI(STREAM_TYPES.CAMERA);
       updateMicLabels();
-      try { await media.startCameraPreview(); setStatus('Vista previa de cámara lista.'); } catch (err) { setStatus(err.message); }
+      try {
+        await media.startCameraPreview();
+        const hasMic = (media.localStream?.getAudioTracks()?.length || 0) > 0;
+        setStatus(hasMic ? 'Vista previa de cámara y micrófono lista.' : 'Vista previa de cámara lista (verifica permiso de micrófono).');
+      } catch (err) { setStatus(err.message); }
     });
     els.btnModeCamera.addEventListener('click', async () => {
       applyStreamModeUI(STREAM_TYPES.CAMERA);
