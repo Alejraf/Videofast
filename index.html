@@ -38,6 +38,7 @@
     .overlay-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; z-index: 5; }
     .pill-live { background: var(--live); color: #fff; font-weight: 800; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; }
     .pill-info { background: #000000b5; color: #fff; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; }
+    .unmute-overlay-btn { position: absolute; top: 48px; right: 10px; z-index: 8; background: rgba(245, 158, 11, 0.95); color: #09090b; border: none; border-radius: 999px; padding: 7px 12px; font-weight: 800; font-size: 0.78rem; cursor: pointer; }
     .gift-banner-layer { position: absolute; top: 48px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 7; }
     .gift-banner { align-self: flex-start; display: flex; align-items: center; gap: 8px; background: linear-gradient(90deg, rgba(245, 158, 11, 0.92), rgba(239, 68, 68, 0.92)); color: #fff; padding: 7px 12px; border-radius: 999px; animation: giftSlideIn 2.8s ease-out forwards; font-size: 0.82rem; font-weight: 700; }
     .gift-banner-icon { font-size: 1.35rem; }
@@ -97,6 +98,7 @@
     <section id="viewStage" class="panel hidden">
       <div class="video-box">
         <video id="videoStage" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+        <button id="btnUnmuteViewer" class="unmute-overlay-btn hidden" type="button">🔊 Activar sonido</button>
         <div id="gamePreviewBox" class="game-preview-placeholder hidden">
           <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
           <div class="game-preview-sub">Al tocar "Transmitir ahora", Android capturará tu pantalla en vivo hacia tus espectadores y mostrará alertas flotantes encima del juego.</div>
@@ -106,7 +108,7 @@
         <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
           <span id="liveTag" class="pill-live">VISTA PREVIA</span>
-          <span id="roomTag" class="pill-info">0 viendo • ❤️ 0 • 🪙 0</span>
+          <span id="roomTag" class="pill-info">0 viendo • 🪙 0</span>
         </div>
         <div id="chatOverlay" class="chat-overlay hidden">
           <div id="chatFeed" class="chat-feed"></div>
@@ -339,9 +341,20 @@
         } catch (_) {}
       }
 
+      async _ensureAudioTrackOnStream(stream) {
+        if (!stream) return stream;
+        if (stream.getAudioTracks().length === 0) {
+          try {
+            const aStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            aStream.getAudioTracks().forEach((t) => stream.addTrack(t));
+          } catch (_) {}
+        }
+        stream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        return stream;
+      }
+
       async _attachLocalVideo(stream) {
-        this.localStream = stream;
-        this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
+        this.localStream = await this._ensureAudioTrackOnStream(stream);
         if (this.videoEl) {
           this.videoEl.muted = true;
           this.videoEl.playsInline = true;
@@ -392,7 +405,6 @@
             throw new Error('Tu dispositivo o navegador no permite acceso a cámara.');
           }
           this.releaseWebMediaOnly();
-          // Pequeña pausa para que el hardware de cámara en Android se libere por completo antes de reabrir
           await new Promise((r) => setTimeout(r, 180));
 
           const f = this.facingMode === 'environment' ? 'environment' : 'user';
@@ -466,8 +478,8 @@
           this.sfuActive = prevSfu;
           this.roomId = prevRoomId;
 
-          const newV = s.getVideoTracks()[0];
-          const newA = s.getAudioTracks()[0];
+          const newV = this.localStream.getVideoTracks()[0];
+          const newA = this.localStream.getAudioTracks()[0];
           if (newV) {
             this.hostPeers.forEach((pc) => {
               const sV = pc.getSenders().find((x) => x.track?.kind === 'video');
@@ -479,9 +491,14 @@
               for (const pub of this.lkRoom.localParticipant.videoTrackPublications.values()) {
                 if (pub.track) await pub.track.replaceTrack(newV).catch(() => {});
               }
+              if (newA) {
+                for (const pub of this.lkRoom.localParticipant.audioTrackPublications.values()) {
+                  if (pub.track) await pub.track.replaceTrack(newA).catch(() => {});
+                }
+              }
             }
           }
-          return s;
+          return this.localStream;
         } finally {
           this.isSwitchingCamera = false;
         }
@@ -516,8 +533,21 @@
           const remoteStream = new MediaStream();
 
           room.on(window.LivekitClient.RoomEvent.TrackSubscribed, (track) => {
-            if (track.kind === 'video' || track.kind === 'audio') {
+            if (track.kind === 'video') {
+              remoteStream.getVideoTracks().forEach((t) => remoteStream.removeTrack(t));
               remoteStream.addTrack(track.mediaStreamTrack);
+              this.onRemoteStream(remoteStream);
+            } else if (track.kind === 'audio') {
+              remoteStream.getAudioTracks().forEach((t) => remoteStream.removeTrack(t));
+              remoteStream.addTrack(track.mediaStreamTrack);
+              if (this.audioBinEl) {
+                const audioEl = track.attach();
+                audioEl.autoplay = true;
+                audioEl.playsInline = true;
+                this.audioBinEl.innerHTML = '';
+                this.audioBinEl.appendChild(audioEl);
+                audioEl.play().catch(() => {});
+              }
               this.onRemoteStream(remoteStream);
             }
           });
@@ -525,8 +555,12 @@
           await room.connect(wsUrl, token);
 
           if (isHost && this.localStream) {
+            this.localStream = await this._ensureAudioTrackOnStream(this.localStream);
             for (const track of this.localStream.getTracks()) {
               await room.localParticipant.publishTrack(track);
+            }
+            if (this.localStream.getAudioTracks().length === 0) {
+              try { await room.localParticipant.setMicrophoneEnabled(this.micEnabled); } catch (_) {}
             }
           }
           this.sfuActive = true;
@@ -585,6 +619,7 @@
         this.stopGameCanvasPump();
         if (this.localStream) { this.localStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} }); this.localStream = null; }
         if (this.videoEl?.srcObject) { try { this.videoEl.pause(); this.videoEl.srcObject = null; } catch (_) {} }
+        if (this.audioBinEl) this.audioBinEl.innerHTML = '';
         this.hostPeers.forEach((pc) => { try { pc.close(); } catch (_) {} });
         this.hostPeers.clear();
         if (this.viewerPc) { try { this.viewerPc.close(); } catch (_) {} this.viewerPc = null; }
@@ -605,7 +640,7 @@
       coinsBadge: byId('coinsBadge'), stateBadge: byId('stateBadge'), idleCoinsText: byId('idleCoinsText'), idleEarnedText: byId('idleEarnedText'),
       btnTopupCoins: byId('btnTopupCoins'), viewIdle: byId('viewIdle'), viewStage: byId('viewStage'), viewEnded: byId('viewEnded'),
       inputNickname: byId('inputNickname'), btnOpenPreview: byId('btnOpenPreview'), roomsContainer: byId('roomsContainer'),
-      videoStage: byId('videoStage'), gamePreviewBox: byId('gamePreviewBox'), remoteAudioBin: byId('remoteAudioBin'),
+      videoStage: byId('videoStage'), btnUnmuteViewer: byId('btnUnmuteViewer'), gamePreviewBox: byId('gamePreviewBox'), remoteAudioBin: byId('remoteAudioBin'),
       giftBannerLayer: byId('giftBannerLayer'), heartsLayer: byId('heartsLayer'), liveTag: byId('liveTag'), roomTag: byId('roomTag'),
       chatOverlay: byId('chatOverlay'), chatFeed: byId('chatFeed'), giftDrawer: byId('giftDrawer'), drawerCoinsLabel: byId('drawerCoinsLabel'),
       giftGrid: byId('giftGrid'), chatForm: byId('chatForm'), chatInput: byId('chatInput'), btnToggleGifts: byId('btnToggleGifts'),
@@ -635,9 +670,16 @@
       sendSignal: (p) => sendWs(p),
       onRemoteStream: (stream) => {
         els.gamePreviewBox.classList.add('hidden');
-        els.videoStage.muted = false;
         els.videoStage.srcObject = stream;
-        els.videoStage.play().catch(() => {});
+        els.videoStage.muted = false;
+        els.videoStage.volume = 1.0;
+        els.videoStage.play().then(() => {
+          els.btnUnmuteViewer.classList.add('hidden');
+        }).catch(() => {
+          els.videoStage.muted = true;
+          els.videoStage.play().catch(() => {});
+          els.btnUnmuteViewer.classList.remove('hidden');
+        });
         setStatus('Recibiendo transmisión en vivo.');
       },
       onStatus: (m) => setStatus(m)
@@ -649,7 +691,13 @@
       els.idleEarnedText.textContent = String(earnedCoins);
       els.drawerCoinsLabel.textContent = `Saldo: ${coinsBalance} 🪙`;
     }
-    const updateRoomTag = () => { els.roomTag.textContent = `${roomStats.viewers} viendo • ❤️ ${roomStats.likes} • 🪙 ${roomStats.coins}`; };
+    const updateRoomTag = () => {
+      if (isHostRoom) {
+        els.roomTag.textContent = `${roomStats.viewers} viendo • 🪙 ${roomStats.coins}`;
+      } else {
+        els.roomTag.textContent = `${roomStats.viewers} viendo • ❤️ ${roomStats.likes} • 🪙 ${roomStats.coins}`;
+      }
+    };
 
     function setAppState(next) {
       appState = next;
@@ -663,11 +711,17 @@
       els.chatOverlay.classList.toggle('hidden', !isL);
       els.hostMediaControls.classList.toggle('hidden', next !== LIVE_STATES.LIVE_HOST || streamMode !== STREAM_TYPES.CAMERA);
       els.hostGameMicControl.classList.toggle('hidden', next !== LIVE_STATES.LIVE_HOST || streamMode !== STREAM_TYPES.GAME);
-      // Solo los espectadores ven los botones de enviar regalos y corazones; quien transmite no puede darse likes ni regalos
+
       const isViewer = next === LIVE_STATES.LIVE_VIEWER;
       els.btnLike.classList.toggle('hidden', !isViewer);
       els.btnToggleGifts.classList.toggle('hidden', !isViewer);
-      if (!isViewer) els.giftDrawer.classList.add('hidden');
+      els.heartsLayer.classList.toggle('hidden', !isViewer);
+      if (!isViewer) {
+        els.heartsLayer.innerHTML = '';
+        els.giftDrawer.classList.add('hidden');
+        els.btnUnmuteViewer.classList.add('hidden');
+      }
+      updateRoomTag();
       els.liveTag.textContent = isP ? 'VISTA PREVIA' : (next === LIVE_STATES.LIVE_HOST ? (streamMode === STREAM_TYPES.GAME ? 'EN VIVO • JUEGO' : 'EN VIVO • CÁMARA') : 'VIENDO EN VIVO');
     }
 
@@ -695,6 +749,7 @@
       els.chatFeed.appendChild(d); els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
     }
     function spawnHeart() {
+      if (isHostRoom || appState !== LIVE_STATES.LIVE_VIEWER) return;
       const h = document.createElement('div'); h.className = 'floating-heart'; h.textContent = '❤️';
       h.style.right = `${14 + Math.floor(Math.random() * 44)}px`;
       els.heartsLayer.appendChild(h); setTimeout(() => h.remove(), 1600);
@@ -728,6 +783,8 @@
           const nick = (els.inputNickname.value || '').trim(); saveNickname(nick);
           isHostRoom = false; currentRoomId = r.roomId; media.setRoomId(r.roomId); els.chatFeed.innerHTML = '';
           els.gamePreviewBox.classList.add('hidden');
+          els.videoStage.muted = false;
+          els.videoStage.volume = 1.0;
           roomStats = { viewers: r.viewersCount || 0, likes: r.likesCount || 0, coins: r.giftCoins || 0 };
           updateRoomTag(); setAppState(LIVE_STATES.LIVE_VIEWER);
           sendWs({ type: 'join-room', roomId: r.roomId, viewerName: nick || undefined });
@@ -772,7 +829,10 @@
           setStatus(started ? 'Autoriza "Iniciar ahora" en Android y abre tu juego.' : 'No se pudo iniciar la captura de pantalla.');
         } else {
           const connectedSfu = lk.sfuEnabled ? await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: true }) : false;
-          setStatus(connectedSfu ? '¡En vivo con cámara (LiveKit SFU)!' : '¡En vivo con cámara (WebRTC)!');
+          const hasAudio = (media.localStream?.getAudioTracks()?.length || 0) > 0;
+          setStatus(connectedSfu
+            ? (hasAudio ? '¡En vivo con cámara y audio (LiveKit)!' : '¡En vivo con cámara (sin micrófono)!')
+            : '¡En vivo con cámara (WebRTC)!');
         }
         return;
       }
@@ -781,7 +841,12 @@
         roomStats = { viewers: msg.viewersCount || 0, likes: msg.likesCount || 0, coins: msg.giftCoins || 0 }; updateRoomTag();
         const nick = (els.inputNickname.value || '').trim() || 'Espectador';
         const lk = await media.fetchLiveKitToken({ roomId: msg.roomId, userId, displayName: nick });
-        if (lk.sfuEnabled) await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: false });
+        if (lk.sfuEnabled) {
+          await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: false });
+          if (media.lkRoom && typeof media.lkRoom.startAudio === 'function') {
+            media.lkRoom.startAudio().catch(() => {});
+          }
+        }
         setStatus(`Conectado a "${msg.title || 'Live'}"`); return;
       }
       if (msg.type === 'viewer-joined') {
@@ -798,8 +863,7 @@
       if (msg.type === 'ice-candidate') return await media.handleIceCandidate(msg);
       if (msg.type === 'room-like') {
         if (typeof msg.likesCount === 'number') { roomStats.likes = msg.likesCount; updateRoomTag(); }
-        spawnHeart();
-        if (isHostRoom && streamMode === STREAM_TYPES.GAME) media.pushNativeGameOverlay({ kind: 'like', text: `❤️ ${msg.senderName || 'Usuario'} dio me gusta` });
+        if (!isHostRoom) spawnHeart();
         return;
       }
       if (msg.type === 'room-gift') {
@@ -853,9 +917,21 @@
       }
     };
 
+    els.btnUnmuteViewer.addEventListener('click', () => {
+      els.videoStage.muted = false;
+      els.videoStage.volume = 1.0;
+      els.videoStage.play().catch(() => {});
+      if (media.lkRoom && typeof media.lkRoom.startAudio === 'function') {
+        media.lkRoom.startAudio().catch(() => {});
+      }
+      els.remoteAudioBin.querySelectorAll('audio').forEach((a) => { a.muted = false; a.play().catch(() => {}); });
+      els.btnUnmuteViewer.classList.add('hidden');
+    });
+
     els.btnTopupCoins.addEventListener('click', () => { if (!sendWs({ type: 'topup-test-coins' })) { coinsBalance += 500; updateWalletUI(); } });
     els.btnOpenPreview.addEventListener('click', async () => {
       saveNickname((els.inputNickname.value || '').trim());
+      isHostRoom = true;
       setAppState(LIVE_STATES.PREVIEW);
       applyStreamModeUI(STREAM_TYPES.CAMERA);
       updateMicLabels();
@@ -892,6 +968,7 @@
 
     els.btnCancelPreview.addEventListener('click', () => {
       media.releaseAll({ stopGame: false });
+      isHostRoom = false;
       setAppState(LIVE_STATES.IDLE);
       sendWs({ type: 'get-rooms' });
     });
