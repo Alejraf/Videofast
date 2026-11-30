@@ -103,7 +103,7 @@
           <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
           <div class="game-preview-sub">Al tocar "Transmitir ahora", Android capturará tu pantalla en vivo hacia tus espectadores y mostrará alertas flotantes encima del juego.</div>
         </div>
-        <div id="remoteAudioBin" style="position:fixed;left:-9999px;width:1px;height:1px;overflow:hidden;"></div>
+        <div id="remoteAudioBin" style="position:absolute;bottom:0;right:0;width:2px;height:2px;opacity:0.01;pointer-events:none;"></div>
         <div id="giftBannerLayer" class="gift-banner-layer"></div>
         <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
@@ -534,6 +534,7 @@
         if (this.localStream) this.localStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
         if (this.micStream) this.micStream.getAudioTracks().forEach((t) => { t.enabled = this.micEnabled; });
         if (this.lkRoom?.localParticipant) {
+          this.lkRoom.localParticipant.setMicrophoneEnabled(this.micEnabled).catch(() => {});
           for (const pub of this.lkRoom.localParticipant.audioTrackPublications.values()) {
             if (pub.track) {
               if (this.micEnabled) pub.track.unmute().catch(() => {});
@@ -560,15 +561,21 @@
 
       _attachRemoteAudioTrack(track) {
         if (!this.audioBinEl) return;
+        this.audioBinEl.innerHTML = '';
         const audioEl = track.attach();
+        audioEl.setAttribute('playsinline', '');
+        audioEl.setAttribute('autoplay', '');
         audioEl.autoplay = true;
         audioEl.playsInline = true;
         audioEl.muted = false;
         audioEl.volume = 1.0;
         this.audioBinEl.appendChild(audioEl);
-        audioEl.play().catch(() => {
-          this.onAudioBlocked();
-        });
+        const p = audioEl.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            this.onAudioBlocked();
+          });
+        }
       }
 
       async connectLiveKit({ wsUrl, token, isHost }) {
@@ -612,18 +619,31 @@
             for (const vt of vTracks) {
               await room.localParticipant.publishTrack(vt);
             }
-            let aTrack = this.localStream.getAudioTracks()[0];
-            if (!aTrack || aTrack.readyState !== 'live') {
-              aTrack = await this._captureDedicatedMicTrack();
-              if (aTrack) this.localStream.addTrack(aTrack);
-            }
-            if (aTrack && aTrack.readyState === 'live') {
-              aTrack.enabled = this.micEnabled;
-              await room.localParticipant.publishTrack(aTrack, {
-                name: 'microphone',
-                source: window.LivekitClient.Track.Source.Microphone
+            let audioPublished = false;
+            try {
+              const micPub = await room.localParticipant.setMicrophoneEnabled(this.micEnabled, {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
               });
+              if (micPub && micPub.track) {
+                audioPublished = true;
+              }
+            } catch (_) {}
+
+            if (!audioPublished) {
+              let aTrack = this.localStream.getAudioTracks()[0];
+              if (!aTrack || aTrack.readyState !== 'live') {
+                aTrack = await this._captureDedicatedMicTrack();
+                if (aTrack) this.localStream.addTrack(aTrack);
+              }
+              if (aTrack && aTrack.readyState === 'live') {
+                aTrack.enabled = this.micEnabled;
+                await room.localParticipant.publishTrack(aTrack);
+                audioPublished = true;
+              }
             }
+            this.hasPublishedAudio = audioPublished;
           }
           this.sfuActive = true;
           return true;
@@ -742,7 +762,9 @@
       sendSignal: (p) => sendWs(p),
       onRemoteStream: (stream) => {
         els.gamePreviewBox.classList.add('hidden');
-        els.videoStage.srcObject = stream;
+        if (els.videoStage.srcObject !== stream) {
+          els.videoStage.srcObject = stream;
+        }
         els.videoStage.muted = false;
         els.videoStage.volume = 1.0;
         els.videoStage.play().then(() => {
@@ -752,7 +774,8 @@
           els.videoStage.play().catch(() => {});
           els.btnUnmuteViewer.classList.remove('hidden');
         });
-        setStatus('Recibiendo transmisión en vivo.');
+        const aCount = stream.getAudioTracks().length;
+        setStatus(aCount > 0 ? 'Recibiendo video y audio en vivo.' : 'Recibiendo video (esperando pista de audio del anfitrión)...');
       },
       onAudioBlocked: () => {
         if (!isHostRoom && appState === LIVE_STATES.LIVE_VIEWER) {
@@ -911,9 +934,9 @@
         } else {
           const connectedSfu = lk.sfuEnabled ? await media.connectLiveKit({ wsUrl: lk.wsUrl, token: lk.token, isHost: true }) : false;
           const aTrack = media.localStream?.getAudioTracks?.()?.[0];
-          const hasLiveAudio = Boolean(aTrack && aTrack.readyState === 'live');
+          const hasLiveAudio = Boolean(media.hasPublishedAudio || (aTrack && aTrack.readyState === 'live'));
           setStatus(connectedSfu
-            ? (hasLiveAudio ? '¡En vivo con cámara y audio (LiveKit)!' : '¡En vivo con cámara (micrófono no detectado)!')
+            ? (hasLiveAudio ? '¡En vivo con cámara y audio (LiveKit)!' : '¡En vivo con cámara (sin audio: revisa permiso de micrófono)!')
             : '¡En vivo con cámara (WebRTC)!');
         }
         return;
