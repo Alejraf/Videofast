@@ -216,6 +216,7 @@
         this.gameCanvas = null;
         this.gamePumpTimer = null;
         this.pendingLkCreds = null;
+        this.cameraStartPromise = null;
       }
 
       setRoomId(id) { this.roomId = id; }
@@ -347,39 +348,85 @@
           this.videoEl.setAttribute('playsinline', '');
           this.videoEl.srcObject = null;
           this.videoEl.srcObject = this.localStream;
-          this.videoEl.onloadedmetadata = () => { this.videoEl.play().catch(() => {}); };
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            this.videoEl.onloadedmetadata = () => { this.videoEl.play().catch(() => {}); finish(); };
+            setTimeout(finish, 450);
+          });
           try { await this.videoEl.play(); } catch (_) { setTimeout(() => { this.videoEl?.play().catch(() => {}); }, 150); }
         }
         return this.localStream;
       }
 
-      async startCameraPreview() {
+      async _findDeviceIdForFacing(targetFacing) {
+        if (!navigator.mediaDevices?.enumerateDevices) return null;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const cams = devices.filter((d) => d.kind === 'videoinput');
+          if (!cams.length) return null;
+          const kw = targetFacing === 'environment' ? /back|rear|tras|environment|0/i : /front|user|selfie|frontal|1/i;
+          const match = cams.find((c) => kw.test(c.label || ''));
+          if (match?.deviceId) return match.deviceId;
+          return targetFacing === 'environment' ? cams[cams.length - 1].deviceId : cams[0].deviceId;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async startCameraPreview({ forceRestart = false } = {}) {
         if (this.streamType === STREAM_TYPES.GAME) return null;
-        this.requestNativeCameraPermsOnly();
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          throw new Error('Tu dispositivo o navegador no permite acceso a cámara.');
-        }
-        this.releaseWebMediaOnly();
-        const f = this.facingMode === 'environment' ? 'environment' : 'user';
-        const attempts = [
-          { video: { facingMode: { ideal: f }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true },
-          { video: { facingMode: f }, audio: true },
-          { video: { facingMode: f }, audio: false },
-          { video: true, audio: false }
-        ];
-        let lastErr = null;
-        for (const constraints of attempts) {
-          try {
-            const s = await navigator.mediaDevices.getUserMedia(constraints);
-            if (s.getVideoTracks().length > 0) {
-              return await this._attachLocalVideo(s);
-            }
-            s.getTracks().forEach((t) => t.stop());
-          } catch (err) {
-            lastErr = err;
+        if (this.cameraStartPromise) return this.cameraStartPromise;
+
+        const liveTrack = this.localStream?.getVideoTracks?.()?.[0];
+        if (!forceRestart && liveTrack && liveTrack.readyState === 'live') {
+          if (this.videoEl && this.videoEl.srcObject !== this.localStream) {
+            await this._attachLocalVideo(this.localStream);
           }
+          return this.localStream;
         }
-        throw new Error(lastErr?.message ? `Error cámara: ${lastErr.message}` : 'No se pudo iniciar la cámara.');
+
+        this.cameraStartPromise = (async () => {
+          this.requestNativeCameraPermsOnly();
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error('Tu dispositivo o navegador no permite acceso a cámara.');
+          }
+          this.releaseWebMediaOnly();
+          // Pequeña pausa para que el hardware de cámara en Android se libere por completo antes de reabrir
+          await new Promise((r) => setTimeout(r, 180));
+
+          const f = this.facingMode === 'environment' ? 'environment' : 'user';
+          const deviceId = await this._findDeviceIdForFacing(f);
+          const attempts = [
+            { video: { facingMode: { ideal: f }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: true },
+            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: true }] : []),
+            { video: { facingMode: f }, audio: true },
+            { video: { facingMode: f }, audio: false },
+            { video: true, audio: true },
+            { video: true, audio: false }
+          ];
+          let lastErr = null;
+          for (const constraints of attempts) {
+            try {
+              const s = await navigator.mediaDevices.getUserMedia(constraints);
+              const vTrack = s.getVideoTracks()[0];
+              if (vTrack && vTrack.readyState === 'live') {
+                return await this._attachLocalVideo(s);
+              }
+              s.getTracks().forEach((t) => t.stop());
+            } catch (err) {
+              lastErr = err;
+              await new Promise((r) => setTimeout(r, 120));
+            }
+          }
+          throw new Error(lastErr?.message ? `Error cámara: ${lastErr.message}` : 'No se pudo iniciar la cámara.');
+        })();
+
+        try {
+          return await this.cameraStartPromise;
+        } finally {
+          this.cameraStartPromise = null;
+        }
       }
 
       async switchCamera() {
@@ -396,8 +443,22 @@
             this.localStream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
             this.localStream = null;
           }
+          await new Promise((r) => setTimeout(r, 180));
+
           const f = this.facingMode;
-          const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: f } }, audio: true });
+          const deviceId = await this._findDeviceIdForFacing(f);
+          let s = null;
+          for (const c of [
+            { video: { facingMode: { ideal: f } }, audio: true },
+            ...(deviceId ? [{ video: { deviceId: { exact: deviceId } }, audio: true }] : []),
+            { video: true, audio: true }
+          ]) {
+            try {
+              s = await navigator.mediaDevices.getUserMedia(c);
+              if (s.getVideoTracks().length > 0) break;
+            } catch (_) {}
+          }
+          if (!s) throw new Error('No se pudo cambiar de cámara.');
           await this._attachLocalVideo(s);
 
           this.hostPeers = prevPeers;
@@ -602,6 +663,11 @@
       els.chatOverlay.classList.toggle('hidden', !isL);
       els.hostMediaControls.classList.toggle('hidden', next !== LIVE_STATES.LIVE_HOST || streamMode !== STREAM_TYPES.CAMERA);
       els.hostGameMicControl.classList.toggle('hidden', next !== LIVE_STATES.LIVE_HOST || streamMode !== STREAM_TYPES.GAME);
+      // Solo los espectadores ven los botones de enviar regalos y corazones; quien transmite no puede darse likes ni regalos
+      const isViewer = next === LIVE_STATES.LIVE_VIEWER;
+      els.btnLike.classList.toggle('hidden', !isViewer);
+      els.btnToggleGifts.classList.toggle('hidden', !isViewer);
+      if (!isViewer) els.giftDrawer.classList.add('hidden');
       els.liveTag.textContent = isP ? 'VISTA PREVIA' : (next === LIVE_STATES.LIVE_HOST ? (streamMode === STREAM_TYPES.GAME ? 'EN VIVO • JUEGO' : 'EN VIVO • CÁMARA') : 'VIENDO EN VIVO');
     }
 
@@ -643,7 +709,11 @@
       giftCatalog.forEach((g) => {
         const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'gift-card';
         btn.innerHTML = `<span class="gift-icon">${g.icon}</span><span class="gift-name">${g.name}</span><span class="gift-cost">${g.cost} 🪙</span>`;
-        btn.addEventListener('click', () => { sendWs({ type: 'send-gift', giftId: g.id }); els.giftDrawer.classList.add('hidden'); });
+        btn.addEventListener('click', () => {
+          if (isHostRoom) return;
+          sendWs({ type: 'send-gift', giftId: g.id });
+          els.giftDrawer.classList.add('hidden');
+        });
         els.giftGrid.appendChild(btn);
       });
     }
@@ -767,7 +837,10 @@
 
     window.StarVibeOnNativeMediaReady = async () => {
       if (appState === LIVE_STATES.PREVIEW && streamMode === STREAM_TYPES.CAMERA) {
-        try { await media.startCameraPreview(); setStatus('Cámara lista.'); } catch (err) { setStatus(err.message); }
+        const liveTrack = media.localStream?.getVideoTracks?.()?.[0];
+        if (!liveTrack || liveTrack.readyState !== 'live') {
+          try { await media.startCameraPreview(); setStatus('Cámara lista.'); } catch (err) { setStatus(err.message); }
+        }
       }
     };
     window.StarVibeOnNativeGameLiveState = async (state, detail) => {
@@ -790,7 +863,7 @@
     });
     els.btnModeCamera.addEventListener('click', async () => {
       applyStreamModeUI(STREAM_TYPES.CAMERA);
-      try { await media.startCameraPreview(); setStatus('Vista previa de cámara lista.'); } catch (err) { setStatus(err.message); }
+      try { await media.startCameraPreview({ forceRestart: true }); setStatus('Vista previa de cámara lista.'); } catch (err) { setStatus(err.message); }
     });
     els.btnModeGame.addEventListener('click', () => {
       applyStreamModeUI(STREAM_TYPES.GAME);
@@ -828,8 +901,15 @@
       currentRoomId = null; isHostRoom = false; setAppState(LIVE_STATES.ENDED); sendWs({ type: 'get-rooms' });
     });
     els.btnBackHome.addEventListener('click', () => { setAppState(LIVE_STATES.IDLE); fetchRoomsFallback(); sendWs({ type: 'get-rooms' }); });
-    els.btnToggleGifts.addEventListener('click', () => els.giftDrawer.classList.toggle('hidden'));
-    els.btnLike.addEventListener('click', () => { spawnHeart(); sendWs({ type: 'send-like' }); });
+    els.btnToggleGifts.addEventListener('click', () => {
+      if (isHostRoom) return;
+      els.giftDrawer.classList.toggle('hidden');
+    });
+    els.btnLike.addEventListener('click', () => {
+      if (isHostRoom) return;
+      spawnHeart();
+      sendWs({ type: 'send-like' });
+    });
     els.chatForm.addEventListener('submit', (ev) => { ev.preventDefault(); const t = (els.chatInput.value || '').trim(); if (t) { sendWs({ type: 'chat-message', text: t }); els.chatInput.value = ''; } });
 
     renderGifts(); updateWalletUI(); updateRoomTag(); setAppState(LIVE_STATES.IDLE); fetchRoomsFallback(); connectWebSocket();
