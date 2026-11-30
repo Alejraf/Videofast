@@ -103,7 +103,7 @@
           <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
           <div class="game-preview-sub">Al tocar "Transmitir ahora", Android capturará tu pantalla en vivo hacia tus espectadores y mostrará alertas flotantes encima del juego.</div>
         </div>
-        <div id="remoteAudioBin" style="position:absolute;bottom:0;right:0;width:2px;height:2px;opacity:0.01;pointer-events:none;"></div>
+        <audio id="remoteAudioEl" autoplay playsinline style="position:absolute;bottom:0;right:0;width:1px;height:1px;opacity:0.01;pointer-events:none;"></audio>
         <div id="giftBannerLayer" class="gift-banner-layer"></div>
         <div id="heartsLayer" class="hearts-layer"></div>
         <div class="overlay-top">
@@ -561,16 +561,11 @@
 
       _attachRemoteAudioTrack(track) {
         if (!this.audioBinEl) return;
-        this.audioBinEl.innerHTML = '';
-        const audioEl = track.attach();
-        audioEl.setAttribute('playsinline', '');
-        audioEl.setAttribute('autoplay', '');
-        audioEl.autoplay = true;
-        audioEl.playsInline = true;
-        audioEl.muted = false;
-        audioEl.volume = 1.0;
-        this.audioBinEl.appendChild(audioEl);
-        const p = audioEl.play();
+        const ms = new MediaStream([track.mediaStreamTrack]);
+        this.audioBinEl.srcObject = ms;
+        this.audioBinEl.muted = false;
+        this.audioBinEl.volume = 1.0;
+        const p = this.audioBinEl.play();
         if (p && typeof p.catch === 'function') {
           p.catch(() => {
             this.onAudioBlocked();
@@ -620,27 +615,23 @@
               await room.localParticipant.publishTrack(vt);
             }
             let audioPublished = false;
-            try {
-              const micPub = await room.localParticipant.setMicrophoneEnabled(this.micEnabled, {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-              });
-              if (micPub && micPub.track) {
+            let aTrack = this.localStream.getAudioTracks()[0];
+            if (!aTrack || aTrack.readyState !== 'live') {
+              aTrack = await this._captureDedicatedMicTrack();
+              if (aTrack) this.localStream.addTrack(aTrack);
+            }
+            if (aTrack && aTrack.readyState === 'live') {
+              aTrack.enabled = this.micEnabled;
+              try {
+                await room.localParticipant.publishTrack(aTrack, {
+                  source: window.LivekitClient.Track.Source.Microphone
+                });
                 audioPublished = true;
-              }
-            } catch (_) {}
-
-            if (!audioPublished) {
-              let aTrack = this.localStream.getAudioTracks()[0];
-              if (!aTrack || aTrack.readyState !== 'live') {
-                aTrack = await this._captureDedicatedMicTrack();
-                if (aTrack) this.localStream.addTrack(aTrack);
-              }
-              if (aTrack && aTrack.readyState === 'live') {
-                aTrack.enabled = this.micEnabled;
-                await room.localParticipant.publishTrack(aTrack);
-                audioPublished = true;
+              } catch (_) {
+                try {
+                  await room.localParticipant.publishTrack(aTrack);
+                  audioPublished = true;
+                } catch (_2) {}
               }
             }
             this.hasPublishedAudio = audioPublished;
@@ -711,7 +702,7 @@
           this.micStream = null;
         }
         if (this.videoEl?.srcObject) { try { this.videoEl.pause(); this.videoEl.srcObject = null; } catch (_) {} }
-        if (this.audioBinEl) this.audioBinEl.innerHTML = '';
+        if (this.audioBinEl) { try { this.audioBinEl.pause(); this.audioBinEl.srcObject = null; } catch (_) {} }
         this.hostPeers.forEach((pc) => { try { pc.close(); } catch (_) {} });
         this.hostPeers.clear();
         if (this.viewerPc) { try { this.viewerPc.close(); } catch (_) {} this.viewerPc = null; }
@@ -732,7 +723,7 @@
       coinsBadge: byId('coinsBadge'), stateBadge: byId('stateBadge'), idleCoinsText: byId('idleCoinsText'), idleEarnedText: byId('idleEarnedText'),
       btnTopupCoins: byId('btnTopupCoins'), viewIdle: byId('viewIdle'), viewStage: byId('viewStage'), viewEnded: byId('viewEnded'),
       inputNickname: byId('inputNickname'), btnOpenPreview: byId('btnOpenPreview'), roomsContainer: byId('roomsContainer'),
-      videoStage: byId('videoStage'), btnUnmuteViewer: byId('btnUnmuteViewer'), gamePreviewBox: byId('gamePreviewBox'), remoteAudioBin: byId('remoteAudioBin'),
+      videoStage: byId('videoStage'), btnUnmuteViewer: byId('btnUnmuteViewer'), gamePreviewBox: byId('gamePreviewBox'), remoteAudioBin: byId('remoteAudioEl'),
       giftBannerLayer: byId('giftBannerLayer'), heartsLayer: byId('heartsLayer'), liveTag: byId('liveTag'), roomTag: byId('roomTag'),
       chatOverlay: byId('chatOverlay'), chatFeed: byId('chatFeed'), giftDrawer: byId('giftDrawer'), drawerCoinsLabel: byId('drawerCoinsLabel'),
       giftGrid: byId('giftGrid'), chatForm: byId('chatForm'), chatInput: byId('chatInput'), btnToggleGifts: byId('btnToggleGifts'),
@@ -792,11 +783,7 @@
       els.drawerCoinsLabel.textContent = `Saldo: ${coinsBalance} 🪙`;
     }
     const updateRoomTag = () => {
-      if (isHostRoom) {
-        els.roomTag.textContent = `${roomStats.viewers} viendo • 🪙 ${roomStats.coins}`;
-      } else {
-        els.roomTag.textContent = `${roomStats.viewers} viendo • ❤️ ${roomStats.likes} • 🪙 ${roomStats.coins}`;
-      }
+      els.roomTag.textContent = `${roomStats.viewers} viendo • ❤️ ${roomStats.likes} • 🪙 ${roomStats.coins}`;
     };
 
     function setAppState(next) {
@@ -815,9 +802,11 @@
       const isViewer = next === LIVE_STATES.LIVE_VIEWER;
       els.btnLike.classList.toggle('hidden', !isViewer);
       els.btnToggleGifts.classList.toggle('hidden', !isViewer);
-      els.heartsLayer.classList.toggle('hidden', !isViewer);
-      if (!isViewer) {
+      els.heartsLayer.classList.toggle('hidden', !isL);
+      if (!isL) {
         els.heartsLayer.innerHTML = '';
+      }
+      if (!isViewer) {
         els.giftDrawer.classList.add('hidden');
         els.btnUnmuteViewer.classList.add('hidden');
       }
@@ -849,7 +838,7 @@
       els.chatFeed.appendChild(d); els.chatFeed.scrollTop = els.chatFeed.scrollHeight;
     }
     function spawnHeart() {
-      if (isHostRoom || appState !== LIVE_STATES.LIVE_VIEWER) return;
+      if (appState !== LIVE_STATES.LIVE_HOST && appState !== LIVE_STATES.LIVE_VIEWER) return;
       const h = document.createElement('div'); h.className = 'floating-heart'; h.textContent = '❤️';
       h.style.right = `${14 + Math.floor(Math.random() * 44)}px`;
       els.heartsLayer.appendChild(h); setTimeout(() => h.remove(), 1600);
@@ -885,6 +874,11 @@
           els.gamePreviewBox.classList.add('hidden');
           els.videoStage.muted = false;
           els.videoStage.volume = 1.0;
+          if (els.remoteAudioBin) {
+            els.remoteAudioBin.muted = false;
+            els.remoteAudioBin.volume = 1.0;
+            els.remoteAudioBin.play().catch(() => {});
+          }
           try {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             if (ctx.state === 'suspended') ctx.resume();
@@ -965,7 +959,8 @@
       if (msg.type === 'ice-candidate') return await media.handleIceCandidate(msg);
       if (msg.type === 'room-like') {
         if (typeof msg.likesCount === 'number') { roomStats.likes = msg.likesCount; updateRoomTag(); }
-        if (!isHostRoom) spawnHeart();
+        spawnHeart();
+        if (isHostRoom && streamMode === STREAM_TYPES.GAME) media.pushNativeGameOverlay({ kind: 'like', text: `❤️ ${msg.senderName || 'Usuario'} envió un corazón` });
         return;
       }
       if (msg.type === 'room-gift') {
@@ -1026,7 +1021,11 @@
       if (media.lkRoom && typeof media.lkRoom.startAudio === 'function') {
         media.lkRoom.startAudio().catch(() => {});
       }
-      els.remoteAudioBin.querySelectorAll('audio').forEach((a) => { a.muted = false; a.volume = 1.0; a.play().catch(() => {}); });
+      if (els.remoteAudioBin) {
+        els.remoteAudioBin.muted = false;
+        els.remoteAudioBin.volume = 1.0;
+        els.remoteAudioBin.play().catch(() => {});
+      }
       els.btnUnmuteViewer.classList.add('hidden');
     });
 
