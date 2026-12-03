@@ -15,6 +15,7 @@ export class RoomStore {
     this.listDirty = false;
     this._listCache = { at: 0, items: [] };
     this.onEvents = null; // la asigna el servidor (para cierres por timeout)
+    this.hostAliveCheck = null; // async (room) => boolean: el anfitrion sigue publicando en el SFU
   }
 
   get activeCount() {
@@ -180,18 +181,31 @@ export class RoomStore {
     return { type: 'room-ended', roomId: room.roomId, viewers };
   }
 
-  // Si el anfitrion pierde la red, se espera hostGraceMs antes de cerrar el live.
+  // Si el anfitrion pierde la conexion del WebSocket (p. ej. la app pasa a segundo plano al abrir el juego),
+  // se espera un tiempo y, si sigue publicando video en el SFU, la sala se mantiene viva.
   markHostAway(ws) {
     const room = this.getRoom(ws.hostingRoomId);
     if (!room) return;
     room.hostWs = null;
     ws.hostingRoomId = null;
-    room.graceTimer = setTimeout(async () => {
+    room.awaySince = Date.now();
+    const grace = room.streamType === 'game' ? Math.max(this.hostGraceMs, 60000) : this.hostGraceMs;
+    const tick = async () => {
       const current = this.getRoom(room.roomId);
       if (!current || current.hostWs) return;
+      let alive = false;
+      if (this.hostAliveCheck && Date.now() - current.awaySince < 6 * 3600 * 1000) {
+        try { alive = await this.hostAliveCheck(current); } catch (_) { alive = false; }
+      }
+      if (current.hostWs) return; // el anfitrion volvio mientras se consultaba
+      if (alive) {
+        current.graceTimer = setTimeout(tick, 15000);
+        return;
+      }
       const ev = await this._endRoom(current);
       if (this.onEvents) this.onEvents([ev]);
-    }, this.hostGraceMs);
+    };
+    room.graceTimer = setTimeout(tick, grace);
   }
 
   resumeHost(roomId, ws) {
