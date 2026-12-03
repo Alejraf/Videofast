@@ -1,13 +1,20 @@
+import crypto from 'crypto';
+
 export function sanitizeText(str, maxLen = 140) {
-  return String(str || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
+  return String(str || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 const VALID_STREAM_TYPES = new Set(['camera', 'game']);
 
 export class RoomStore {
-  constructor(repo = null) {
+  constructor(repo = null, { maxViewers = 5000, hostGraceMs = 20000 } = {}) {
     this.repo = repo;
     this.rooms = new Map();
+    this.maxViewers = maxViewers;
+    this.hostGraceMs = hostGraceMs;
+    this.listDirty = false;
+    this._listCache = { at: 0, items: [] };
+    this.onEvents = null; // la asigna el servidor (para cierres por timeout)
   }
 
   get activeCount() {
@@ -18,10 +25,12 @@ export class RoomStore {
     return roomId ? this.rooms.get(roomId) || null : null;
   }
 
-  listPublicRooms({ streamType = null, limit = 100 } = {}) {
+  // Lista ordenada por espectadores, cacheada 2 s para no recalcular con cada peticion.
+  listPublicRooms({ limit = 50 } = {}) {
+    const now = Date.now();
+    if (now - this._listCache.at < 2000) return this._listCache.items.slice(0, limit);
     const items = [];
     for (const r of this.rooms.values()) {
-      if (streamType && r.streamType !== streamType) continue;
       items.push({
         roomId: r.roomId,
         title: r.title,
@@ -34,96 +43,114 @@ export class RoomStore {
         giftCoins: r.totalGiftCoins,
         createdAt: r.createdAt
       });
-      if (items.length >= limit) break;
     }
-    return items;
+    items.sort((a, b) => b.viewersCount - a.viewersCount || b.createdAt - a.createdAt);
+    this._listCache = { at: now, items };
+    return items.slice(0, limit);
   }
 
-  async createRoom({
-    hostWs,
-    title,
-    hostName,
-    streamType = 'camera',
-    gameName = '',
-    region = 'global'
-  }) {
-    const roomId = `live_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const cleanTitle = sanitizeText(title, 60) || 'Live en StarVibe';
-    const cleanHost = sanitizeText(hostName, 24) || hostWs.displayName;
+  async createRoom({ hostWs, title, hostName, streamType = 'camera', gameName = '', region = 'global' }) {
+    const roomId = `live_${crypto.randomBytes(8).toString('hex')}`;
     const cleanType = VALID_STREAM_TYPES.has(streamType) ? streamType : 'camera';
-    const cleanGame = cleanType === 'game' ? sanitizeText(gameName, 40) : '';
-    const cleanRegion = sanitizeText(region, 20) || 'global';
-
-    hostWs.displayName = cleanHost;
-
     const room = {
       roomId,
-      title: cleanTitle,
+      title: sanitizeText(title, 60) || 'Live en StarVibe',
       hostId: hostWs.clientId,
-      hostName: cleanHost,
+      hostName: sanitizeText(hostName, 24) || hostWs.displayName,
       hostWs,
       streamType: cleanType,
-      gameName: cleanGame,
-      region: cleanRegion,
+      gameName: cleanType === 'game' ? sanitizeText(gameName, 40) : '',
+      region: sanitizeText(region, 20) || 'global',
       viewers: new Map(),
       bannedIds: new Set(),
       likesCount: 0,
       totalGiftCoins: 0,
       peakViewers: 0,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      statsDirty: false,
+      graceTimer: null,
+      chatWindowAt: 0,
+      chatWindowCount: 0
     };
-
-    this.rooms.set(roomId, room);
+    hostWs.displayName = room.hostName;
     hostWs.hostingRoomId = roomId;
+    this.rooms.set(roomId, room);
+    this.listDirty = true;
 
     if (this.repo) {
-      await this.repo.upsertUser({
-        userId: hostWs.clientId,
-        displayName: cleanHost,
-        role: 'host'
-      });
+      await this.repo.upsertUser({ userId: hostWs.clientId, displayName: room.hostName, role: 'host' });
       await this.repo.createRoomRecord({
         roomId,
         hostUserId: hostWs.clientId,
-        title: cleanTitle,
-        streamType: cleanType,
-        gameName: cleanGame,
-        region: cleanRegion
+        title: room.title,
+        streamType: room.streamType,
+        gameName: room.gameName,
+        region: room.region
       });
     }
-
     return room;
   }
 
-  async joinRoom(roomId, viewerWs, viewerName) {
+  joinRoom(roomId, viewerWs, viewerName) {
     const room = this.getRoom(roomId);
-    if (!room || !room.hostWs || room.hostWs.readyState !== room.hostWs.OPEN) {
-      return { ok: false, reason: 'not-found' };
+    if (!room) return { ok: false, reason: 'not-found' };
+    if (room.hostId === viewerWs.clientId) return { ok: false, reason: 'is-host' };
+    if (room.bannedIds.has(viewerWs.clientId)) return { ok: false, reason: 'banned' };
+    if (!room.viewers.has(viewerWs.clientId) && room.viewers.size >= this.maxViewers) {
+      return { ok: false, reason: 'full' };
     }
-
-    let banned = room.bannedIds.has(viewerWs.clientId);
-    if (!banned && this.repo) {
-      banned = await this.repo.isBanned(room.roomId, viewerWs.clientId);
-      if (banned) room.bannedIds.add(viewerWs.clientId);
-    }
-    if (banned) {
-      return { ok: false, reason: 'banned' };
-    }
-
-    const cleanName = sanitizeText(viewerName, 24) || viewerWs.displayName;
-    viewerWs.displayName = cleanName;
+    viewerWs.displayName = sanitizeText(viewerName, 24) || viewerWs.displayName;
     viewerWs.joinedRoomId = room.roomId;
     room.viewers.set(viewerWs.clientId, viewerWs);
-    if (room.viewers.size > room.peakViewers) {
-      room.peakViewers = room.viewers.size;
-    }
+    if (room.viewers.size > room.peakViewers) room.peakViewers = room.viewers.size;
+    room.statsDirty = true;
+    this.listDirty = true;
+    return { ok: true, room, viewersCount: room.viewers.size };
+  }
 
+  async kickViewer(room, targetId, bannedByUserId) {
+    if (!room || !targetId || targetId === room.hostId) return null;
+    room.bannedIds.add(targetId);
+    const targetWs = room.viewers.get(targetId) || null;
+    if (targetWs) {
+      room.viewers.delete(targetId);
+      targetWs.joinedRoomId = null;
+    }
+    room.statsDirty = true;
+    this.listDirty = true;
     if (this.repo) {
-      await this.repo.upsertUser({
-        userId: viewerWs.clientId,
-        displayName: cleanName,
-        role: 'viewer'
-      });
+      await this.repo.recordBan({ roomId: room.roomId, targetUserId: targetId, bannedByUserId });
+    }
+    return { targetWs };
+  }
+
+  incrementLike(room, n = 1) {
+    room.likesCount += n;
+    room.statsDirty = true;
+    return room.likesCount;
+  }
+
+  addGiftCoins(room, amount) {
+    room.totalGiftCoins += Number(amount) || 0;
+    room.statsDirty = true;
+    return room.totalGiftCoins;
+  }
+
+  // Maximo de mensajes de chat por segundo en toda la sala (anti-inundacion en salas grandes).
+  allowRoomChat(room) {
+    const now = Date.now();
+    if (now - room.chatWindowAt >= 1000) {
+      room.chatWindowAt = now;
+      room.chatWindowCount = 0;
+    }
+    const cap = room.viewers.size > 500 ? 15 : 40;
+    room.chatWindowCount += 1;
+    return room.chatWindowCount <= cap;
+  }
+
+  async flushAllMetrics() {
+    if (!this.repo) return;
+    for (const room of this.rooms.values()) {
       await this.repo.syncRoomMetrics({
         roomId: room.roomId,
         peakViewers: room.peakViewers,
@@ -131,100 +158,65 @@ export class RoomStore {
         totalGiftCoins: room.totalGiftCoins
       });
     }
-
-    return {
-      ok: true,
-      room,
-      viewerName: cleanName,
-      viewersCount: room.viewers.size
-    };
   }
 
-  async kickViewer(room, targetId, bannedByUserId) {
-    if (!room || !targetId) return null;
-    room.bannedIds.add(targetId);
-    const targetWs = room.viewers.get(targetId) || null;
-    if (targetWs) {
-      room.viewers.delete(targetId);
-      targetWs.joinedRoomId = null;
-    }
+  async _endRoom(room) {
+    if (room.graceTimer) clearTimeout(room.graceTimer);
+    const viewers = Array.from(room.viewers.values());
+    viewers.forEach((v) => {
+      v.joinedRoomId = null;
+    });
+    this.rooms.delete(room.roomId);
+    this.listDirty = true;
+    if (room.hostWs) room.hostWs.hostingRoomId = null;
     if (this.repo) {
-      await this.repo.recordBan({
+      await this.repo.endRoomRecord({
         roomId: room.roomId,
-        targetUserId: targetId,
-        bannedByUserId,
-        reason: 'Expulsado por el anfitrion'
+        peakViewers: room.peakViewers,
+        totalLikes: room.likesCount,
+        totalGiftCoins: room.totalGiftCoins
       });
     }
-    return { targetWs, viewersCount: room.viewers.size };
+    return { type: 'room-ended', roomId: room.roomId, viewers };
   }
 
-  incrementLike(room) {
-    if (!room) return 0;
-    room.likesCount += 1;
-    return room.likesCount;
+  // Si el anfitrion pierde la red, se espera hostGraceMs antes de cerrar el live.
+  markHostAway(ws) {
+    const room = this.getRoom(ws.hostingRoomId);
+    if (!room) return;
+    room.hostWs = null;
+    ws.hostingRoomId = null;
+    room.graceTimer = setTimeout(async () => {
+      const current = this.getRoom(room.roomId);
+      if (!current || current.hostWs) return;
+      const ev = await this._endRoom(current);
+      if (this.onEvents) this.onEvents([ev]);
+    }, this.hostGraceMs);
   }
 
-  addGiftCoins(room, amount) {
-    if (!room) return 0;
-    room.totalGiftCoins += Number(amount) || 0;
-    return room.totalGiftCoins;
-  }
-
-  async flushRoomMetrics(room) {
-    if (!room || !this.repo || typeof this.repo.syncRoomMetrics !== 'function') return;
-    await this.repo.syncRoomMetrics({
-      roomId: room.roomId,
-      peakViewers: room.peakViewers,
-      totalLikes: room.likesCount,
-      totalGiftCoins: room.totalGiftCoins
-    });
+  resumeHost(roomId, ws) {
+    const room = this.getRoom(roomId);
+    if (!room || room.hostId !== ws.clientId || room.hostWs) return null;
+    if (room.graceTimer) clearTimeout(room.graceTimer);
+    room.graceTimer = null;
+    room.hostWs = ws;
+    ws.hostingRoomId = room.roomId;
+    room.statsDirty = true;
+    return room;
   }
 
   async removeClientFromRoom(ws) {
     const events = [];
-    const hostingRoomId = ws.hostingRoomId;
-    const joinedRoomId = ws.joinedRoomId;
+    const hosting = this.getRoom(ws.hostingRoomId);
+    if (hosting) events.push(await this._endRoom(hosting));
 
-    if (hostingRoomId && this.rooms.has(hostingRoomId)) {
-      const room = this.rooms.get(hostingRoomId);
-      const affectedViewers = Array.from(room.viewers.values());
-      affectedViewers.forEach((v) => {
-        v.joinedRoomId = null;
-      });
-      this.rooms.delete(hostingRoomId);
-      ws.hostingRoomId = null;
-
-      if (this.repo) {
-        await this.repo.endRoomRecord({
-          roomId: hostingRoomId,
-          peakViewers: room.peakViewers,
-          totalLikes: room.likesCount,
-          totalGiftCoins: room.totalGiftCoins
-        });
-      }
-
-      events.push({
-        type: 'room-ended',
-        roomId: hostingRoomId,
-        viewers: affectedViewers
-      });
-      events.push({ type: 'rooms-changed' });
+    const joined = this.getRoom(ws.joinedRoomId);
+    if (joined) {
+      if (joined.viewers.get(ws.clientId) === ws) joined.viewers.delete(ws.clientId);
+      joined.statsDirty = true;
+      this.listDirty = true;
     }
-
-    if (joinedRoomId && this.rooms.has(joinedRoomId)) {
-      const room = this.rooms.get(joinedRoomId);
-      room.viewers.delete(ws.clientId);
-      ws.joinedRoomId = null;
-      events.push({
-        type: 'viewer-left',
-        room,
-        viewerId: ws.clientId,
-        viewersCount: room.viewers.size
-      });
-      events.push({ type: 'rooms-changed' });
-    }
-
+    ws.joinedRoomId = null;
     return events;
   }
 }
