@@ -89,6 +89,12 @@ async function handleStoreEvents(events) {
   }
 }
 store.onEvents = handleStoreEvents;
+// El anfitrion sigue "vivo" si su identidad todavia esta publicando en LiveKit (p. ej. captura nativa del juego).
+store.hostAliveCheck = async (room) => {
+  if (!roomService) return false;
+  const list = await roomService.listParticipants(room.roomId);
+  return list.some((p) => p.identity === room.hostId);
+};
 
 // Tick: agrupa contadores (espectadores, likes, regalos) en un solo mensaje por segundo y sala.
 setInterval(() => {
