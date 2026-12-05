@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#09090b" />
+  <title>StarVibe • En Vivo</title>
+  <link rel="manifest" href="./manifest.json" />
+  <script src="/vendor/livekit-client.umd.js"></script>
+  <style>
+    :root { --bg: #09090b; --card: #18181b; --border: #27272a; --accent: #f59e0b; --live: #ef4444; --text: #fafafa; --muted: #a1a1aa; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100dvh; display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: #09090bee; position: sticky; top: 0; z-index: 20; }
+    .brand { font-weight: 800; letter-spacing: 0.5px; color: var(--accent); font-size: 1.1rem; }
+    .header-right { display: flex; align-items: center; gap: 6px; }
+    .badge-coins { font-size: 0.74rem; padding: 4px 9px; border-radius: 999px; background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.45); color: #fbbf24; font-weight: 700; }
+    .badge-mode { font-size: 0.72rem; padding: 4px 8px; border-radius: 999px; background: #27272a; color: var(--muted); }
+    main { flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 12px; max-width: 540px; width: 100%; margin: 0 auto; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .hidden { display: none !important; }
+    .btn { width: 100%; padding: 13px 16px; border: none; border-radius: 12px; font-weight: 700; font-size: 0.95rem; cursor: pointer; }
+    .btn-primary { background: var(--live); color: #fff; }
+    .btn-secondary { background: #27272a; color: var(--text); }
+    .btn-accent { background: var(--accent); color: #09090b; }
+    .wallet-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #09090b; border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem; }
+    .btn-topup { border: none; border-radius: 8px; padding: 6px 10px; background: rgba(245, 158, 11, 0.2); color: #fbbf24; font-weight: 700; font-size: 0.76rem; cursor: pointer; }
+    .room-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+    .room-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #09090b; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .room-title { font-weight: 700; font-size: 0.95rem; }
+    .room-meta { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .btn-join { padding: 9px 14px; border: none; border-radius: 10px; background: var(--accent); color: #09090b; font-weight: 700; cursor: pointer; }
+    .video-box { position: relative; width: 100%; aspect-ratio: 9 / 14; max-height: 68dvh; background: #000; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+    video { width: 100%; height: 100%; object-fit: cover; background: #000; display: block; }
+    .game-preview-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 20px; text-align: center; background: radial-gradient(circle at top, #27272a, #09090b); z-index: 2; }
+    .game-preview-title { font-size: 1rem; font-weight: 800; color: var(--accent); }
+    .game-preview-sub { font-size: 0.82rem; color: var(--muted); max-width: 280px; }
+    .overlay-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; z-index: 5; }
+    .pill-live { background: var(--live); color: #fff; font-weight: 800; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; }
+    .pill-info { background: #000000b5; color: #fff; font-size: 0.74rem; padding: 4px 10px; border-radius: 999px; }
+    .unmute-overlay-btn { position: absolute; top: 48px; right: 10px; z-index: 8; background: rgba(245, 158, 11, 0.95); color: #09090b; border: none; border-radius: 999px; padding: 7px 12px; font-weight: 800; font-size: 0.78rem; cursor: pointer; }
+    .gift-banner-layer { position: absolute; top: 48px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 7; }
+    .gift-banner { align-self: flex-start; display: flex; align-items: center; gap: 8px; background: linear-gradient(90deg, rgba(245, 158, 11, 0.92), rgba(239, 68, 68, 0.92)); color: #fff; padding: 7px 12px; border-radius: 999px; animation: giftSlideIn 2.8s ease-out forwards; font-size: 0.82rem; font-weight: 700; }
+    .gift-banner-icon { font-size: 1.35rem; }
+    @keyframes giftSlideIn { 0% { transform: translateX(-30px) scale(0.85); opacity: 0; } 12% { transform: translateX(0) scale(1.04); opacity: 1; } 85% { transform: translateX(0) scale(1); opacity: 1; } 100% { transform: translateY(-14px); opacity: 0; } }
+    .hearts-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
+    .floating-heart { position: absolute; bottom: 72px; right: 20px; font-size: 1.55rem; animation: floatHeart 1.55s ease-out forwards; }
+    @keyframes floatHeart { 0% { transform: translateY(0) scale(0.75); opacity: 0.95; } 40% { transform: translateY(-65px) scale(1.12); opacity: 1; } 100% { transform: translateY(-170px) scale(1.25); opacity: 0; } }
+    .chat-overlay { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 6; pointer-events: none; }
+    .chat-feed { max-height: 145px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px; pointer-events: auto; }
+    .chat-msg { align-self: flex-start; padding: 3px 6px; border-radius: 8px; font-size: 0.84rem; line-height: 1.3; max-width: 94%; word-break: break-word; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.96); }
+    .chat-msg.system { color: #fbbf24; font-size: 0.78rem; }
+    .chat-msg.gift-log { color: #fde68a; font-weight: 700; }
+    .chat-author { font-weight: 700; color: var(--accent); margin-right: 5px; }
+    .chat-author.host { color: #f87171; }
+    .gift-drawer { pointer-events: auto; background: rgba(9, 9, 11, 0.94); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .gift-drawer-head { display: flex; align-items: center; justify-content: space-between; font-size: 0.76rem; color: #fbbf24; font-weight: 700; }
+    .gift-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .gift-card { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 7px 4px; text-align: center; cursor: pointer; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .gift-icon { font-size: 1.35rem; }
+    .gift-name { font-size: 0.7rem; font-weight: 700; }
+    .gift-cost { font-size: 0.68rem; color: #fbbf24; }
+    .chat-input-bar { display: flex; gap: 5px; align-items: center; pointer-events: auto; }
+    .chat-input-bar input { flex: 1; min-width: 0; padding: 9px 11px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.18); background: rgba(9, 9, 11, 0.85); color: #fff; font-size: 0.84rem; }
+    .btn-send, .btn-gift-toggle, .btn-like { border: none; border-radius: 999px; padding: 9px 11px; font-weight: 700; font-size: 0.82rem; cursor: pointer; flex-shrink: 0; }
+    .btn-send { background: var(--accent); color: #09090b; }
+    .btn-gift-toggle { background: #f59e0b; color: #09090b; }
+    .btn-like { background: rgba(239, 68, 68, 0.92); color: #fff; }
+    .mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .btn-mode { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: #09090b; color: var(--muted); font-weight: 700; font-size: 0.86rem; cursor: pointer; }
+    .btn-mode.active { background: rgba(245, 158, 11, 0.16); border-color: var(--accent); color: #fbbf24; }
+    .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    input[type="text"].field { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem; }
+    .status-bar { font-size: 0.78rem; color: var(--muted); text-align: center; padding: 4px; word-break: break-word; }
+    .rtmp-panel { background: #09090b; border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 12px; padding: 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .rtmp-title { font-size: 0.84rem; font-weight: 800; color: #fbbf24; }
+    .rtmp-help { font-size: 0.76rem; color: var(--muted); line-height: 1.35; }
+    .rtmp-row { display: flex; align-items: center; gap: 8px; background: #18181b; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+    .rtmp-field { flex: 1; min-width: 0; }
+    .rtmp-label { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .rtmp-val { font-size: 0.78rem; color: #fff; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+    .btn-copy { border: none; border-radius: 8px; padding: 8px 12px; background: var(--accent); color: #09090b; font-weight: 800; font-size: 0.76rem; cursor: pointer; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">★ STARVIBE LIVE</div>
+    <div class="header-right">
+      <span id="coinsBadge" class="badge-coins">🪙 500</span>
+      <span id="stateBadge" class="badge-mode">IDLE</span>
+    </div>
+  </header>
+  <main>
+    <section id="viewIdle" class="panel">
+      <h2 style="font-size:1.05rem; margin-bottom:6px;">Transmisiones en Vivo</h2>
+      <p style="font-size:0.84rem; color:var(--muted); margin-bottom:10px;">Inicia tu transmisión de cámara o de juego desde el teléfono, chatea y recibe regalos.</p>
+      <div class="wallet-bar">
+        <span>Saldo: <strong id="idleCoinsText" style="color:#fbbf24;">500</strong> 🪙 • Ganadas: <strong id="idleEarnedText" style="color:#4ade80;">0</strong> 💎</span>
+        <button id="btnTopupCoins" class="btn-topup hidden" type="button">+500 🪙 Prueba</button>
+      </div>
+      <input id="inputNickname" class="field" type="text" maxlength="24" placeholder="Tu apodo en StarVibe (opcional)..." />
+      <button id="btnOpenPreview" class="btn btn-primary" type="button">Iniciar transmisión en vivo</button>
+      <div id="roomsContainer" class="room-list"><div class="room-meta">Buscando salas en vivo...</div></div>
+    </section>
+
+    <section id="viewStage" class="panel hidden">
+      <div class="video-box">
+        <video id="videoStage" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+        <button id="btnUnmuteViewer" class="unmute-overlay-btn hidden" type="button">🔊 Activar sonido</button>
+        <div id="gamePreviewBox" class="game-preview-placeholder hidden">
+          <div class="game-preview-title">🎮 MODO JUEGO / RTMP</div>
+          <div id="gamePreviewSub" class="game-preview-sub">Al tocar "Transmitir ahora", obtendrás tu URL y Clave RTMP para conectar Glip o PRISM Live Studio.</div>
+        </div>
+        <audio id="remoteAudioEl" autoplay playsinline style="position:absolute;bottom:0;right:0;width:1px;height:1px;opacity:0.01;pointer-events:none;"></audio>
+        <div id="giftBannerLayer" class="gift-banner-layer"></div>
+        <div id="heartsLayer" class="hearts-layer"></div>
+        <div class="overlay-top">
+          <span id="liveTag" class="pill-live">VISTA PREVIA</span>
+          <span id="roomTag" class="pill-info">0 viendo • 🪙 0</span>
+        </div>
+        <div id="chatOverlay" class="chat-overlay hidden">
+          <div id="chatFeed" class="chat-feed"></div>
+          <div id="giftDrawer" class="gift-drawer hidden">
+            <div class="gift-drawer-head"><span>Enviar regalo al anfitrión</span><span id="drawerCoinsLabel">Saldo: 500 🪙</span></div>
+            <div id="giftGrid" class="gift-grid"></div>
+          </div>
+          <form id="chatForm" class="chat-input-bar">
+            <input id="chatInput" type="text" maxlength="140" placeholder="Escribe en el chat en vivo..." autocomplete="off" />
+            <button class="btn-send" type="submit">Enviar</button>
+            <button id="btnToggleGifts" class="btn-gift-toggle" type="button" title="Regalos">🎁</button>
+            <button id="btnLike" class="btn-like" type="button">❤️</button>
+          </form>
+        </div>
+      </div>
+
+      <div id="previewForm" style="margin-top:12px;">
+        <div class="mode-switch">
+          <button id="btnModeCamera" class="btn-mode active" type="button">📷 Cámara</button>
+          <button id="btnModeGame" class="btn-mode" type="button">🎮 Juego</button>
+        </div>
+        <input id="inputGameName" class="field hidden" type="text" maxlength="40" placeholder="Nombre del juego (ej. Arena Breakout, Free Fire)..." />
+        <input id="inputTitle" class="field" type="text" maxlength="60" placeholder="Título de tu transmisión en vivo..." />
+        <div id="cameraPreviewRow" class="controls-row">
+          <button id="btnSwitchCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
+          <button id="btnToggleMic" class="btn btn-secondary" type="button">Mic: Activo</button>
+        </div>
+        <div id="gamePreviewMicRow" class="hidden" style="margin-top:10px;">
+          <button id="btnToggleMicGame" class="btn btn-secondary" type="button">Mic: Activo</button>
+        </div>
+        <div style="height:10px;"></div>
+        <button id="btnGoLive" class="btn btn-primary" type="button">Transmitir ahora</button>
+        <div style="height:8px;"></div>
+        <button id="btnCancelPreview" class="btn btn-secondary" type="button">Cancelar</button>
+      </div>
+
+      <div id="liveControls" class="hidden" style="margin-top:10px;">
+        <div id="rtmpPanel" class="rtmp-panel hidden">
+          <div class="rtmp-title">📡 Conectar juego con Glip o PRISM (RTMP)</div>
+          <div class="rtmp-help">Pega estos dos datos en <strong>Custom RTMP</strong>, inicia el directo en Glip o PRISM y abre tu juego.</div>
+          <div class="rtmp-row">
+            <div class="rtmp-field">
+              <div class="rtmp-label">URL del servidor</div>
+              <div id="rtmpUrlText" class="rtmp-val">Cargando...</div>
+            </div>
+            <button id="btnCopyRtmpUrl" class="btn-copy" type="button">Copiar</button>
+          </div>
+          <div class="rtmp-row">
+            <div class="rtmp-field">
+              <div class="rtmp-label">Clave de transmisión (Stream Key)</div>
+              <div id="rtmpKeyText" class="rtmp-val">Cargando...</div>
+            </div>
+            <button id="btnCopyRtmpKey" class="btn-copy" type="button">Copiar</button>
+          </div>
+        </div>
+
+        <div id="hostMediaControls" class="controls-row">
+          <button id="btnLiveCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
+          <button id="btnLiveMic" class="btn btn-secondary" type="button">Mic: Activo</button>
+        </div>
+        <div id="hostGameMicControl" class="hidden">
+          <button id="btnLiveMicGame" class="btn btn-secondary" type="button">Mic: Activo</button>
+        </div>
+        <div style="height:8px;"></div>
+        <button id="btnEndLive" class="btn btn-primary" type="button">Finalizar / Salir de Sala</button>
+      </div>
+    </section>
+
+    <section id="viewEnded" class="panel hidden">
+      <h2 style="font-size:1.05rem; margin-bottom:6px;">Sesión finalizada</h2>
+      <p id="endedSummary" style="font-size:0.86rem; color:var(--muted); margin-bottom:14px;">Transmisión, micrófono y sala cerrados correctamente.</p>
+      <button id="btnBackHome" class="btn btn-accent" type="button">Volver al inicio</button>
+    </section>
+
+    <div id="statusLog" class="status-bar">Conectando servidor...</div>
+  </main>
+
+  <script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const LK = window.LivekitClient;
+
+  const DEFAULT_GIFTS = [
+    { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
+    { id: 'fire', name: 'Fuego', icon: '🔥', cost: 50 },
+    { id: 'crown', name: 'Corona', icon: '👑', cost: 150 },
+    { id: 'rocket', name: 'Cohete', icon: '🚀', cost: 500 }
+  ];
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+  };
+
+  const me = {
+    userId: store.get('starvibe_uid_v2'),
+    token: store.get('starvibe_tok_v2'),
+    coins: 500,
+    earned: 0,
+    gifts: DEFAULT_GIFTS,
+    testCoins: false
+  };
+
+  const S = {
+    state: 'IDLE',
+    streamType: 'camera',
+    ws: null,
+    reconnectDelay: 1000,
+    roomId: null,
+    role: null, // 'host' | 'viewer'
+    lk: null,
+    preview: null,
+    facing: 'user',
+    micOn: true,
+    rtmpMode: false,
+    rtmpUrl: '',
+    rtmpKey: '',
+    lastLikes: 0,
+    pendingLikes: 0,
+    likeTimer: null,
+    wakeLock: null,
+    ending: false
+  };
+
+  const nick = () => ($('inputNickname').value || '').trim().slice(0, 24);
+  const regionGuess = () => {
+    const l = (navigator.language || '').toLowerCase();
+    if (l.includes('pt')) return 'br';
+    return l.includes('es') ? 'latam' : 'global';
+  };
+  const setStatus = (t) => { $('statusLog').textContent = t; };
+  const show = (id, on) => $(id).classList.toggle('hidden', !on);
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  async function copyText(text, btn) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+    }
+    const prev = btn.textContent;
+    btn.textContent = '¡Copiado!';
+    setTimeout(() => { btn.textContent = prev; }, 1600);
+  }
+
+  // ---------- Estado de la interfaz ----------
+  function setState(next) {
+    S.state = next;
+    $('stateBadge').textContent = next;
+    show('viewIdle', next === 'IDLE');
+    show('viewStage', ['PREVIEW', 'LIVE_HOST', 'LIVE_VIEWER'].includes(next));
+    show('viewEnded', next === 'ENDED');
+    const hosting = next === 'LIVE_HOST';
+    const viewing = next === 'LIVE_VIEWER';
+    show('previewForm', next === 'PREVIEW');
+    show('liveControls', hosting || viewing);
+    show('hostMediaControls', hosting && S.streamType === 'camera');
+    show('hostGameMicControl', hosting && S.streamType === 'game' && !S.rtmpMode);
+    show('rtmpPanel', hosting && S.streamType === 'game' && S.rtmpMode);
+    show('chatOverlay', hosting || viewing);
+    show('btnLike', viewing);
+    show('btnToggleGifts', viewing);
+    show('gamePreviewBox', (next === 'PREVIEW' || hosting) && S.streamType === 'game');
+    $('btnEndLive').textContent = hosting ? 'Finalizar transmisión' : 'Salir de la sala';
+    $('liveTag').textContent = next === 'PREVIEW' ? 'VISTA PREVIA' : 'EN VIVO';
+    if (!['LIVE_HOST', 'LIVE_VIEWER'].includes(next)) show('giftDrawer', false);
+  }
+
+  function renderWallet() {
+    $('coinsBadge').textContent = `🪙 ${me.coins}`;
+    $('idleCoinsText').textContent = me.coins;
+    $('idleEarnedText').textContent = me.earned;
+    $('drawerCoinsLabel').textContent = `Saldo: ${me.coins} 🪙`;
+    show('btnTopupCoins', me.testCoins);
+  }
+
+  // ---------- WebSocket ----------
+  function send(obj) {
+    if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj));
+  }
+
+  function connectWs() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    S.ws = ws;
+    ws.onopen = () => {
+      S.reconnectDelay = 1000;
+      setStatus('Conectado');
+      send({ type: 'auth-identity', userId: me.userId, token: me.token, displayName: nick() });
+    };
+    ws.onmessage = (e) => {
+      let m;
+      try { m = JSON.parse(e.data); } catch (_) { return; }
+      onMessage(m);
+    };
+    ws.onclose = () => {
+      setStatus('Reconectando...');
+      setTimeout(connectWs, S.reconnectDelay);
+      S.reconnectDelay = Math.min(S.reconnectDelay * 2, 10000);
+    };
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
+  }
+  setInterval(() => send({ type: 'ping' }), 25000);
+
+  function onMessage(m) {
+    switch (m.type) {
+      case 'identity-ready':
+        me.userId = m.userId;
+        me.token = m.token;
+        store.set('starvibe_uid_v2', m.userId);
+        store.set('starvibe_tok_v2', m.token);
+        me.coins = m.coinsBalance;
+        me.earned = m.earnedCoins;
+        me.testCoins = Boolean(m.testCoins);
+        if (Array.isArray(m.giftCatalog)) { me.gifts = m.giftCatalog; renderGifts(); }
+        renderWallet();
+        // Reconexion del WebSocket en medio de un live
+        if (S.roomId && S.role === 'host') send({ type: 'resume-room', roomId: S.roomId });
+        else if (S.roomId && S.role === 'viewer') send({ type: 'join-room', roomId: S.roomId, viewerName: nick() });
+        break;
+      case 'rooms-list': renderRooms(m.rooms || []); break;
+      case 'wallet-updated':
+        if (typeof m.coinsBalance === 'number') me.coins = m.coinsBalance;
+        if (typeof m.earnedCoins === 'number') me.earned = m.earnedCoins;
+        renderWallet();
+        if (m.note) setStatus(m.note);
+        break;
+      case 'room-created': onRoomCreated(m); break;
+      case 'room-resumed': applyStats(m); break;
+      case 'room-joined': onRoomJoined(m); break;
+      case 'room-not-found': endSession('La sala ya no está disponible.'); break;
+      case 'room-full': endSession('La sala está llena.'); break;
+      case 'room-banned': endSession('Fuiste expulsado de esta sala.'); break;
+      case 'room-ended':
+        if (S.roomId && (!m.roomId || m.roomId === S.roomId)) endSession('La transmisión terminó.', false);
+        break;
+      case 'room-stats': applyStats(m); break;
+      case 'chat-message': addChat(m.senderName, m.text, { host: m.isHost, senderId: m.senderId }); break;
+      case 'chat-system': addChat('', m.text, { system: true }); break;
+      case 'room-gift': onGift(m); break;
+      case 'gift-error':
+        if (typeof m.coinsBalance === 'number') { me.coins = m.coinsBalance; renderWallet(); }
+        setStatus(m.reason === 'insufficient_coins' ? 'No tienes monedas suficientes.' : 'No se pudo enviar el regalo.');
+        break;
+      case 'report-received': setStatus('Reporte enviado. Gracias.'); break;
+      default: break;
+    }
+  }
+
+  // ---------- Lista de salas ----------
+  function renderRooms(rooms) {
+    const box = $('roomsContainer');
+    box.replaceChildren();
+    if (!rooms.length) { box.appendChild(el('div', 'room-meta', 'No hay lives activos ahora mismo.')); return; }
+    rooms.forEach((r) => {
+      const item = el('div', 'room-item');
+      const info = el('div');
+      info.appendChild(el('div', 'room-title', r.title));
+      const kind = r.streamType === 'game' ? `🎮 ${r.gameName || 'Juego'}` : '📷 Cámara';
+      info.appendChild(el('div', 'room-meta', `${r.hostName} • ${kind} • 👁 ${r.viewersCount} • ❤️ ${r.likesCount}`));
+      const btn = el('button', 'btn-join', 'Ver');
+      btn.type = 'button';
+      btn.onclick = () => joinRoom(r.roomId);
+      item.append(info, btn);
+      box.appendChild(item);
+    });
+  }
+
+  // ---------- LiveKit ----------
+  async function fetchLkToken(roomId) {
+    const res = await fetch('/api/livekit/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId, userId: me.userId, token: me.token, displayName: nick() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.sfuEnabled) throw new Error(data.error || 'Servidor de video no configurado');
+    return data;
+  }
+
+  async function fetchRtmpInfo(roomId) {
+    const res = await fetch(`/api/rtmp-juego?room=${encodeURIComponent(roomId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url || !data.streamKey) {
+      throw new Error(data.error || 'No se pudo generar la clave RTMP');
+    }
+    return data;
+  }
+
+  function newRoom() {
+    return new LK.Room({
+      adaptiveStream: true,
+      dynacast: true,
+      videoCaptureDefaults: { resolution: LK.VideoPresets.h720.resolution },
+      publishDefaults: {
+        simulcast: true,
+        videoEncoding: { maxBitrate: 1500000, maxFramerate: 30 },
+        screenShareEncoding: { maxBitrate: 2500000, maxFramerate: 30 }
+      }
+    });
+  }
+
+  async function connectViewer(roomId) {
+    const { wsUrl, token } = await fetchLkToken(roomId);
+    const lk = newRoom();
+    S.lk = lk;
+    lk.on(LK.RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === 'video') track.attach($('videoStage'));
+      else if (track.kind === 'audio') track.attach($('remoteAudioEl'));
+    });
+    lk.on(LK.RoomEvent.TrackUnsubscribed, (track) => track.detach());
+    lk.on(LK.RoomEvent.AudioPlaybackStatusChanged, () => show('btnUnmuteViewer', !lk.canPlaybackAudio));
+    lk.on(LK.RoomEvent.Reconnecting, () => setStatus('Reconectando video...'));
+    lk.on(LK.RoomEvent.Reconnected, () => setStatus('Video restablecido'));
+    lk.on(LK.RoomEvent.Disconnected, () => {
+      if (S.role === 'viewer' && !S.ending) setStatus('Video desconectado. Vuelve a entrar a la sala.');
+    });
+    await lk.connect(wsUrl, token, { autoSubscribe: true });
+    show('btnUnmuteViewer', !lk.canPlaybackAudio);
+  }
+
+  // ---------- Anfitrion ----------
+  async function startPreview() {
+    S.ending = false;
+    S.rtmpMode = false;
+    S.streamType = S.streamType || 'camera';
+    setState('PREVIEW');
+    await refreshPreview();
+  }
+
+  async function refreshPreview() {
+    stopPreview();
+    if (S.streamType !== 'camera') { $('videoStage').srcObject = null; return; }
+    try {
+      S.preview = await LK.createLocalVideoTrack({ facingMode: S.facing, resolution: LK.VideoPresets.h720.resolution });
+      S.preview.attach($('videoStage'));
+      setStatus('Vista previa lista');
+    } catch (_) {
+      setStatus('No se pudo abrir la cámara. Revisa los permisos de StarVibe.');
+    }
+  }
+
+  function stopPreview() {
+    if (S.preview) { try { S.preview.stop(); S.preview.detach(); } catch (_) {} S.preview = null; }
+  }
+
+  function goLive() {
+    const title = $('inputTitle').value.trim();
+    const gameName = $('inputGameName').value.trim();
+    if (S.streamType === 'game' && !gameName) { setStatus('Escribe el nombre del juego.'); return; }
+    if (S.streamType === 'camera' && !S.preview) { setStatus('Primero habilita la cámara.'); return; }
+    $('btnGoLive').disabled = true;
+    send({ type: 'create-room', title, hostName: nick(), streamType: S.streamType, gameName, region: regionGuess() });
+  }
+
+  async function onRoomCreated(m) {
+    S.roomId = m.roomId;
+    S.role = 'host';
+    try {
+      if (S.streamType === 'game') {
+        if (nativeGameAvailable()) {
+          S.rtmpMode = false;
+          const { wsUrl, token } = await fetchLkToken(m.roomId);
+          startNativeGame(m.roomId, wsUrl, token, m.title, m.gameName);
+          setStatus('Acepta el permiso de captura de pantalla...');
+          return;
+        }
+
+        // Modo RTMP para transmitir juegos con Glip o PRISM Live Studio
+        setStatus('Generando URL y Clave RTMP...');
+        const rtmp = await fetchRtmpInfo(m.roomId);
+        S.rtmpMode = true;
+        S.rtmpUrl = rtmp.url;
+        S.rtmpKey = rtmp.streamKey;
+        $('rtmpUrlText').textContent = rtmp.url;
+        $('rtmpKeyText').textContent = rtmp.streamKey;
+        $('gamePreviewSub').textContent = 'Sala activa. Copia la URL y Clave abajo, pégalas en Glip o PRISM (Custom RTMP) e inicia tu juego.';
+        setState('LIVE_HOST');
+        setStatus('¡Sala RTMP lista! Conecta Glip o PRISM.');
+        keepAwake();
+        $('btnGoLive').disabled = false;
+        return;
+      }
+
+      S.rtmpMode = false;
+      const { wsUrl, token } = await fetchLkToken(m.roomId);
+      const lk = newRoom();
+      S.lk = lk;
+      lk.on(LK.RoomEvent.Reconnecting, () => setStatus('Reconectando video...'));
+      lk.on(LK.RoomEvent.Reconnected, () => setStatus('Video restablecido'));
+      await lk.connect(wsUrl, token);
+      await lk.localParticipant.publishTrack(S.preview, { source: LK.Track.Source.Camera });
+      await lk.localParticipant.setMicrophoneEnabled(S.micOn);
+      setState('LIVE_HOST');
+      setStatus('¡Estás en vivo!');
+      keepAwake();
+      $('btnGoLive').disabled = false;
+    } catch (err) {
+      console.error(err);
+      send({ type: 'end-room' });
+      endSession(err && err.message ? err.message : 'No se pudo iniciar el live.');
+      $('btnGoLive').disabled = false;
+    }
+  }
+
+  // El video del juego lo publica la app Android (MediaProjection + LiveKit) con el mismo token del anfitrion.
+  function nativeGameAvailable() {
+    return Boolean(window.StarVibeNative && typeof window.StarVibeNative.startGameLive === 'function');
+  }
+
+  function startNativeGame(roomId, wsUrl, token, title, gameName) {
+    const n = window.StarVibeNative;
+    try { n.setGameName && n.setGameName(gameName || ''); } catch (_) {}
+    try { n.setStreamTitle && n.setStreamTitle(title || ''); } catch (_) {}
+    try { n.setMicEnabled && n.setMicEnabled(S.micOn); } catch (_) {}
+    n.startGameLive(roomId, wsUrl, token);
+  }
+
+  // Estado que reporta la app nativa: streaming | stopped | denied | error
+  window.StarVibeOnNativeGameLiveState = (state, detail) => {
+    if (S.streamType !== 'game' || S.role !== 'host') return;
+    if (state === 'streaming') {
+      setState('LIVE_HOST');
+      setStatus('¡Estás en vivo! Abre tu juego.');
+      $('btnGoLive').disabled = false;
+    } else if (state === 'stopped') {
+      endSession('Transmisión finalizada.');
+    } else if (state === 'denied' || state === 'error') {
+      endSession(detail || 'No se pudo iniciar la captura de pantalla.');
+    }
+  };
+
+  async function switchCamera() {
+    S.facing = S.facing === 'user' ? 'environment' : 'user';
+    try {
+      if (S.preview) await S.preview.restartTrack({ facingMode: S.facing });
+      else setStatus('No hay cámara activa');
+    } catch (_) { setStatus('No se pudo cambiar de cámara.'); }
+  }
+
+  async function toggleMic() {
+    S.micOn = !S.micOn;
+    ['btnToggleMic', 'btnToggleMicGame', 'btnLiveMic', 'btnLiveMicGame'].forEach((id) => {
+      $(id).textContent = `Mic: ${S.micOn ? 'Activo' : 'Silenciado'}`;
+    });
+    if (S.lk && S.role === 'host') {
+      try { await S.lk.localParticipant.setMicrophoneEnabled(S.micOn); } catch (_) {}
+    }
+    if (S.role === 'host' && S.streamType === 'game' && window.StarVibeNative && window.StarVibeNative.setMicEnabled) {
+      try { window.StarVibeNative.setMicEnabled(S.micOn); } catch (_) {}
+    }
+  }
+
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator) S.wakeLock = await navigator.wakeLock.request('screen');
+    } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && S.role === 'host' && S.state === 'LIVE_HOST') keepAwake();
+  });
+
+  // ---------- Espectador ----------
+  function joinRoom(roomId) {
+    S.ending = false;
+    S.rtmpMode = false;
+    S.streamType = 'camera';
+    S.roomId = roomId;
+    S.role = 'viewer';
+    send({ type: 'join-room', roomId, viewerName: nick() });
+  }
+
+  async function onRoomJoined(m) {
+    S.roomId = m.roomId;
+    S.role = 'viewer';
+    S.streamType = m.streamType;
+    S.lastLikes = m.likesCount;
+    $('chatFeed').replaceChildren();
+    setState('LIVE_VIEWER');
+    applyStats(m);
+    try {
+      await connectViewer(m.roomId);
+      setStatus(`Viendo a ${m.hostName}`);
+    } catch (err) {
+      setStatus(err && err.message ? err.message : 'No se pudo conectar al video.');
+    }
+  }
+
+  // ---------- Cierre ----------
+  function endSession(message, notify = true) {
+    S.ending = true;
+    S.rtmpMode = false;
+    S.rtmpUrl = '';
+    S.rtmpKey = '';
+    if (notify && S.roomId) send({ type: S.role === 'host' ? 'end-room' : 'leave-room' });
+    if (S.lk) { try { S.lk.disconnect(); } catch (_) {} S.lk = null; }
+    if (window.StarVibeNative && typeof window.StarVibeNative.stopGameLive === 'function') {
+      try { window.StarVibeNative.stopGameLive(); } catch (_) {}
+    }
+    stopPreview();
+    if (S.wakeLock) { try { S.wakeLock.release(); } catch (_) {} S.wakeLock = null; }
+    const v = $('videoStage');
+    v.srcObject = null;
+    $('remoteAudioEl').srcObject = null;
+    S.roomId = null;
+    S.role = null;
+    $('chatFeed').replaceChildren();
+    $('endedSummary').textContent = message || 'Transmisión cerrada correctamente.';
+    setState('ENDED');
+    setStatus(message || '');
+  }
+
+  // ---------- Chat, likes, regalos ----------
+  function applyStats(m) {
+    if (typeof m.viewersCount === 'number' || typeof m.giftCoins === 'number') {
+      $('roomTag').textContent = `${m.viewersCount ?? 0} viendo • 🪙 ${m.giftCoins ?? 0}`;
+    }
+    if (typeof m.likesCount === 'number') {
+      const delta = m.likesCount - S.lastLikes;
+      if (delta > 0) {
+        for (let i = 0; i < Math.min(delta, 5); i++) setTimeout(spawnHeart, i * 120);
+        overlayNative('like', `❤️ +${delta}`);
+      }
+      S.lastLikes = m.likesCount;
+    }
+  }
+
+  function overlayNative(kind, text) {
+    const n = window.StarVibeNative;
+    if (S.role !== 'host' || S.streamType !== 'game' || !n) return;
+    try {
+      if (kind === 'chat' && n.onLiveChatEvent) n.onLiveChatEvent(text);
+      else if (kind === 'gift' && n.onLiveGiftEvent) n.onLiveGiftEvent(text);
+      else if (kind === 'like' && n.onLiveLikeEvent) n.onLiveLikeEvent(text);
+    } catch (_) {}
+  }
+
+  function addChat(name, text, opts = {}) {
+    if (!opts.system) overlayNative(opts.gift ? 'gift' : 'chat', name ? `${name}: ${text}` : text);
+    const feed = $('chatFeed');
+    const line = el('div', `chat-msg${opts.system ? ' system' : ''}${opts.gift ? ' gift-log' : ''}`);
+    if (name) line.appendChild(el('span', `chat-author${opts.host ? ' host' : ''}`, name));
+    line.appendChild(document.createTextNode(text));
+    if (opts.senderId && !opts.host && opts.senderId !== me.userId) {
+      line.style.cursor = 'pointer';
+      line.onclick = () => moderate(opts.senderId, name);
+    }
+    feed.appendChild(line);
+    while (feed.children.length > 80) feed.removeChild(feed.firstChild);
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function moderate(userId, name) {
+    if (S.role === 'host') {
+      if (confirm(`¿Expulsar a ${name} de tu live?`)) send({ type: 'kick-viewer', targetId: userId });
+    } else if (confirm(`¿Reportar a ${name}?`)) {
+      send({ type: 'report-user', reportedUserId: userId, category: 'conducta' });
+    }
+  }
+
+  function spawnHeart() {
+    const h = el('div', 'floating-heart', '❤️');
+    h.style.right = `${12 + Math.random() * 40}px`;
+    $('heartsLayer').appendChild(h);
+    setTimeout(() => h.remove(), 1600);
+  }
+
+  function sendLike() {
+    spawnHeart();
+    S.pendingLikes = Math.min(S.pendingLikes + 1, 10);
+    if (S.likeTimer) return;
+    S.likeTimer = setTimeout(() => {
+      send({ type: 'send-like', count: S.pendingLikes });
+      S.pendingLikes = 0;
+      S.likeTimer = null;
+    }, 300);
+  }
+
+  function renderGifts() {
+    const grid = $('giftGrid');
+    grid.replaceChildren();
+    me.gifts.forEach((g) => {
+      const b = el('button', 'gift-card');
+      b.type = 'button';
+      b.append(el('span', 'gift-icon', g.icon), el('span', 'gift-name', g.name), el('span', 'gift-cost', `${g.cost} 🪙`));
+      b.onclick = () => send({ type: 'send-gift', giftId: g.id });
+      grid.appendChild(b);
+    });
+  }
+
+  function onGift(m) {
+    const banner = el('div', 'gift-banner');
+    banner.append(el('span', 'gift-banner-icon', m.giftIcon), el('span', '', `${m.senderName} envió ${m.giftName}`));
+    const layer = $('giftBannerLayer');
+    layer.appendChild(banner);
+    while (layer.children.length > 4) layer.removeChild(layer.firstChild);
+    setTimeout(() => banner.remove(), 2800);
+    addChat('', `${m.giftIcon} ${m.senderName} envió ${m.giftName}`, { gift: true });
+    $('roomTag').textContent = $('roomTag').textContent.replace(/🪙 \d+/, `🪙 ${m.totalRoomGiftCoins}`);
+  }
+
+  // ---------- Eventos de la interfaz ----------
+  function setMode(type) {
+    S.streamType = type;
+    $('btnModeCamera').classList.toggle('active', type === 'camera');
+    $('btnModeGame').classList.toggle('active', type === 'game');
+    show('inputGameName', type === 'game');
+    show('cameraPreviewRow', type === 'camera');
+    show('gamePreviewMicRow', type === 'game' && nativeGameAvailable());
+    show('gamePreviewBox', type === 'game');
+    $('gamePreviewSub').textContent = nativeGameAvailable()
+      ? 'Al tocar "Transmitir ahora", se capturará tu pantalla y tu micrófono en vivo hacia tus espectadores.'
+      : 'Al tocar "Transmitir ahora", obtendrás tu URL y Clave RTMP para conectar Glip o PRISM Live Studio.';
+    refreshPreview();
+  }
+
+  $('inputNickname').value = store.get('starvibe_nick_v2');
+  $('inputNickname').addEventListener('change', () => store.set('starvibe_nick_v2', nick()));
+  $('btnOpenPreview').onclick = () => { store.set('starvibe_nick_v2', nick()); startPreview(); };
+  $('btnCancelPreview').onclick = () => { stopPreview(); S.roomId = null; S.role = null; setState('IDLE'); };
+  $('btnBackHome').onclick = () => { setState('IDLE'); send({ type: 'get-rooms' }); };
+  $('btnModeCamera').onclick = () => setMode('camera');
+  $('btnModeGame').onclick = () => setMode('game');
+  $('btnGoLive').onclick = goLive;
+  $('btnSwitchCam').onclick = switchCamera;
+  $('btnLiveCam').onclick = switchCamera;
+  $('btnCopyRtmpUrl').onclick = () => copyText(S.rtmpUrl, $('btnCopyRtmpUrl'));
+  $('btnCopyRtmpKey').onclick = () => copyText(S.rtmpKey, $('btnCopyRtmpKey'));
+  ['btnToggleMic', 'btnToggleMicGame', 'btnLiveMic', 'btnLiveMicGame'].forEach((id) => { $(id).onclick = toggleMic; });
+  $('btnEndLive').onclick = () => endSession(S.role === 'host' ? 'Transmisión finalizada.' : 'Saliste de la sala.');
+  $('btnLike').onclick = sendLike;
+  $('btnToggleGifts').onclick = () => $('giftDrawer').classList.toggle('hidden');
+  $('btnTopupCoins').onclick = () => send({ type: 'topup-test-coins' });
+  $('btnUnmuteViewer').onclick = async () => {
+    try { if (S.lk) await S.lk.startAudio(); } catch (_) {}
+    show('btnUnmuteViewer', false);
+  };
+  $('chatForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = $('chatInput').value.trim();
+    if (!text) return;
+    send({ type: 'chat-message', text });
+    $('chatInput').value = '';
+  });
+
+  if (!LK) setStatus('No se pudo cargar el módulo de video (/vendor/livekit-client.umd.js).');
+  renderGifts();
+  renderWallet();
+  setState('IDLE');
+  connectWs();
+})();
+
+  </script>
+</body>
+</html>
