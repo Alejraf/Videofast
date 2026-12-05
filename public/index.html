@@ -72,6 +72,14 @@
     .controls-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
     input[type="text"].field { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--border); background: #09090b; color: var(--text); margin-bottom: 10px; font-size: 0.92rem; }
     .status-bar { font-size: 0.78rem; color: var(--muted); text-align: center; padding: 4px; word-break: break-word; }
+    .rtmp-panel { background: #09090b; border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 12px; padding: 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .rtmp-title { font-size: 0.84rem; font-weight: 800; color: #fbbf24; }
+    .rtmp-help { font-size: 0.76rem; color: var(--muted); line-height: 1.35; }
+    .rtmp-row { display: flex; align-items: center; gap: 8px; background: #18181b; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+    .rtmp-field { flex: 1; min-width: 0; }
+    .rtmp-label { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
+    .rtmp-val { font-size: 0.78rem; color: #fff; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+    .btn-copy { border: none; border-radius: 8px; padding: 8px 12px; background: var(--accent); color: #09090b; font-weight: 800; font-size: 0.76rem; cursor: pointer; flex-shrink: 0; }
   </style>
 </head>
 <body>
@@ -100,8 +108,8 @@
         <video id="videoStage" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
         <button id="btnUnmuteViewer" class="unmute-overlay-btn hidden" type="button">🔊 Activar sonido</button>
         <div id="gamePreviewBox" class="game-preview-placeholder hidden">
-          <div class="game-preview-title">🎮 MODO JUEGO / PANTALLA</div>
-          <div class="game-preview-sub">Al tocar "Transmitir ahora", se capturará tu pantalla y tu micrófono en vivo hacia tus espectadores.</div>
+          <div class="game-preview-title">🎮 MODO JUEGO / RTMP</div>
+          <div id="gamePreviewSub" class="game-preview-sub">Al tocar "Transmitir ahora", obtendrás tu URL y Clave RTMP para conectar Glip o PRISM Live Studio.</div>
         </div>
         <audio id="remoteAudioEl" autoplay playsinline style="position:absolute;bottom:0;right:0;width:1px;height:1px;opacity:0.01;pointer-events:none;"></audio>
         <div id="giftBannerLayer" class="gift-banner-layer"></div>
@@ -146,6 +154,25 @@
       </div>
 
       <div id="liveControls" class="hidden" style="margin-top:10px;">
+        <div id="rtmpPanel" class="rtmp-panel hidden">
+          <div class="rtmp-title">📡 Conectar juego con Glip o PRISM (RTMP)</div>
+          <div class="rtmp-help">Pega estos dos datos en <strong>Custom RTMP</strong>, inicia el directo en Glip o PRISM y abre tu juego.</div>
+          <div class="rtmp-row">
+            <div class="rtmp-field">
+              <div class="rtmp-label">URL del servidor</div>
+              <div id="rtmpUrlText" class="rtmp-val">Cargando...</div>
+            </div>
+            <button id="btnCopyRtmpUrl" class="btn-copy" type="button">Copiar</button>
+          </div>
+          <div class="rtmp-row">
+            <div class="rtmp-field">
+              <div class="rtmp-label">Clave de transmisión (Stream Key)</div>
+              <div id="rtmpKeyText" class="rtmp-val">Cargando...</div>
+            </div>
+            <button id="btnCopyRtmpKey" class="btn-copy" type="button">Copiar</button>
+          </div>
+        </div>
+
         <div id="hostMediaControls" class="controls-row">
           <button id="btnLiveCam" class="btn btn-secondary" type="button">Cambiar cámara</button>
           <button id="btnLiveMic" class="btn btn-secondary" type="button">Mic: Activo</button>
@@ -205,6 +232,9 @@
     preview: null,
     facing: 'user',
     micOn: true,
+    rtmpMode: false,
+    rtmpUrl: '',
+    rtmpKey: '',
     lastLikes: 0,
     pendingLikes: 0,
     likeTimer: null,
@@ -228,6 +258,25 @@
     return e;
   }
 
+  async function copyText(text, btn) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+    }
+    const prev = btn.textContent;
+    btn.textContent = '¡Copiado!';
+    setTimeout(() => { btn.textContent = prev; }, 1600);
+  }
+
   // ---------- Estado de la interfaz ----------
   function setState(next) {
     S.state = next;
@@ -240,7 +289,8 @@
     show('previewForm', next === 'PREVIEW');
     show('liveControls', hosting || viewing);
     show('hostMediaControls', hosting && S.streamType === 'camera');
-    show('hostGameMicControl', hosting && S.streamType === 'game');
+    show('hostGameMicControl', hosting && S.streamType === 'game' && !S.rtmpMode);
+    show('rtmpPanel', hosting && S.streamType === 'game' && S.rtmpMode);
     show('chatOverlay', hosting || viewing);
     show('btnLike', viewing);
     show('btnToggleGifts', viewing);
@@ -362,6 +412,15 @@
     return data;
   }
 
+  async function fetchRtmpInfo(roomId) {
+    const res = await fetch(`/api/rtmp-juego?room=${encodeURIComponent(roomId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url || !data.streamKey) {
+      throw new Error(data.error || 'No se pudo generar la clave RTMP');
+    }
+    return data;
+  }
+
   function newRoom() {
     return new LK.Room({
       adaptiveStream: true,
@@ -397,6 +456,7 @@
   // ---------- Anfitrion ----------
   async function startPreview() {
     S.ending = false;
+    S.rtmpMode = false;
     S.streamType = S.streamType || 'camera';
     setState('PREVIEW');
     await refreshPreview();
@@ -431,17 +491,33 @@
     S.roomId = m.roomId;
     S.role = 'host';
     try {
-      const { wsUrl, token } = await fetchLkToken(m.roomId);
-
       if (S.streamType === 'game') {
-        if (!nativeGameAvailable()) {
-          throw new Error('Para transmitir juegos abre StarVibe desde la app Android (versión actualizada).');
+        if (nativeGameAvailable()) {
+          S.rtmpMode = false;
+          const { wsUrl, token } = await fetchLkToken(m.roomId);
+          startNativeGame(m.roomId, wsUrl, token, m.title, m.gameName);
+          setStatus('Acepta el permiso de captura de pantalla...');
+          return;
         }
-        startNativeGame(m.roomId, wsUrl, token, m.title, m.gameName);
-        setStatus('Acepta el permiso de captura de pantalla...');
-        return; // el estado pasa a LIVE_HOST cuando la app avisa "streaming"
+
+        // Modo RTMP para transmitir juegos con Glip o PRISM Live Studio
+        setStatus('Generando URL y Clave RTMP...');
+        const rtmp = await fetchRtmpInfo(m.roomId);
+        S.rtmpMode = true;
+        S.rtmpUrl = rtmp.url;
+        S.rtmpKey = rtmp.streamKey;
+        $('rtmpUrlText').textContent = rtmp.url;
+        $('rtmpKeyText').textContent = rtmp.streamKey;
+        $('gamePreviewSub').textContent = 'Sala activa. Copia la URL y Clave abajo, pégalas en Glip o PRISM (Custom RTMP) e inicia tu juego.';
+        setState('LIVE_HOST');
+        setStatus('¡Sala RTMP lista! Conecta Glip o PRISM.');
+        keepAwake();
+        $('btnGoLive').disabled = false;
+        return;
       }
 
+      S.rtmpMode = false;
+      const { wsUrl, token } = await fetchLkToken(m.roomId);
       const lk = newRoom();
       S.lk = lk;
       lk.on(LK.RoomEvent.Reconnecting, () => setStatus('Reconectando video...'));
@@ -521,6 +597,7 @@
   // ---------- Espectador ----------
   function joinRoom(roomId) {
     S.ending = false;
+    S.rtmpMode = false;
     S.streamType = 'camera';
     S.roomId = roomId;
     S.role = 'viewer';
@@ -546,6 +623,9 @@
   // ---------- Cierre ----------
   function endSession(message, notify = true) {
     S.ending = true;
+    S.rtmpMode = false;
+    S.rtmpUrl = '';
+    S.rtmpKey = '';
     if (notify && S.roomId) send({ type: S.role === 'host' ? 'end-room' : 'leave-room' });
     if (S.lk) { try { S.lk.disconnect(); } catch (_) {} S.lk = null; }
     if (window.StarVibeNative && typeof window.StarVibeNative.stopGameLive === 'function') {
@@ -660,8 +740,11 @@
     $('btnModeGame').classList.toggle('active', type === 'game');
     show('inputGameName', type === 'game');
     show('cameraPreviewRow', type === 'camera');
-    show('gamePreviewMicRow', type === 'game');
+    show('gamePreviewMicRow', type === 'game' && nativeGameAvailable());
     show('gamePreviewBox', type === 'game');
+    $('gamePreviewSub').textContent = nativeGameAvailable()
+      ? 'Al tocar "Transmitir ahora", se capturará tu pantalla y tu micrófono en vivo hacia tus espectadores.'
+      : 'Al tocar "Transmitir ahora", obtendrás tu URL y Clave RTMP para conectar Glip o PRISM Live Studio.';
     refreshPreview();
   }
 
@@ -675,6 +758,8 @@
   $('btnGoLive').onclick = goLive;
   $('btnSwitchCam').onclick = switchCamera;
   $('btnLiveCam').onclick = switchCamera;
+  $('btnCopyRtmpUrl').onclick = () => copyText(S.rtmpUrl, $('btnCopyRtmpUrl'));
+  $('btnCopyRtmpKey').onclick = () => copyText(S.rtmpKey, $('btnCopyRtmpKey'));
   ['btnToggleMic', 'btnToggleMicGame', 'btnLiveMic', 'btnLiveMicGame'].forEach((id) => { $(id).onclick = toggleMic; });
   $('btnEndLive').onclick = () => endSession(S.role === 'host' ? 'Transmisión finalizada.' : 'Saliste de la sala.');
   $('btnLike').onclick = sendLike;
