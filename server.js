@@ -89,6 +89,11 @@ async function handleStoreEvents(events) {
       const data = JSON.stringify({ type: 'room-ended', roomId: ev.roomId });
       ev.viewers.forEach((v) => v.readyState === 1 && v.send(data));
       if (roomService) roomService.deleteRoom(ev.roomId).catch(() => {});
+      if (ingressClient) {
+        ingressClient.listIngress({ roomName: ev.roomId })
+          .then((list) => Promise.all(list.map((i) => ingressClient.deleteIngress(i.ingressId).catch(() => {}))))
+          .catch(() => {});
+      }
     }
   }
 }
@@ -263,6 +268,7 @@ app.post('/api/livekit/token', async (req, res) => {
 });
 
 // Ruta RTMP para transmitir juegos desde apps externas (Glip / PRISM Live Studio).
+// Limpia entradas viejas de salas cerradas para no exceder el limite del plan de LiveKit.
 app.get('/api/rtmp-juego', async (req, res) => {
   if (!ingressClient) return res.status(503).json({ error: 'LiveKit no activo' });
   try {
@@ -272,9 +278,16 @@ app.get('/api/rtmp-juego', async (req, res) => {
     const room = store.getRoom(roomId);
     const identity = room ? room.hostId : `rtmp-${roomId}`;
 
-    const existentes = await ingressClient.listIngress({ roomName: roomId });
-    if (existentes.length > 0) {
-      return res.json({ roomId, url: existentes[0].url, streamKey: existentes[0].streamKey });
+    const todos = await ingressClient.listIngress({});
+    const mismo = todos.find((i) => i.roomName === roomId);
+    if (mismo) {
+      return res.json({ roomId, url: mismo.url, streamKey: mismo.streamKey });
+    }
+
+    for (const viejo of todos) {
+      if (!store.getRoom(viejo.roomName)) {
+        await ingressClient.deleteIngress(viejo.ingressId).catch(() => {});
+      }
     }
 
     const nuevo = await ingressClient.createIngress(IngressInput.RTMP_INPUT, {
