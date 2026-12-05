@@ -4,7 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { AccessToken, RoomServiceClient } from 'livekit-server-sdk';
+import { AccessToken, RoomServiceClient, IngressClient, IngressInput } from 'livekit-server-sdk';
 import { PostgresRepository, sanitizeId } from './postgresRepository.js';
 import { RoomStore, sanitizeText } from './roomStore.js';
 
@@ -35,11 +35,15 @@ const roomService = sfuEnabled
   ? new RoomServiceClient(LIVEKIT_URL.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
   : null;
 
+const ingressClient = sfuEnabled
+  ? new IngressClient(LIVEKIT_URL.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'), LIVEKIT_API_KEY, LIVEKIT_API_SECRET)
+  : null;
+
 const GIFT_CATALOG = Object.freeze([
-  { id: 'rose', name: 'Rosa', icon: '🌹', cost: 10 },
-  { id: 'fire', name: 'Fuego', icon: '🔥', cost: 50 },
-  { id: 'crown', name: 'Corona', icon: '👑', cost: 150 },
-  { id: 'rocket', name: 'Cohete StarVibe', icon: '🚀', cost: 500 }
+  { id: 'rose', name: 'Rosa', icon: '\u{1F339}', cost: 10 },
+  { id: 'fire', name: 'Fuego', icon: '\u{1F525}', cost: 50 },
+  { id: 'crown', name: 'Corona', icon: '\u{1F451}', cost: 150 },
+  { id: 'rocket', name: 'Cohete StarVibe', icon: '\u{1F680}', cost: 500 }
 ]);
 const GIFT_MAP = new Map(GIFT_CATALOG.map((g) => [g.id, g]));
 
@@ -258,6 +262,35 @@ app.post('/api/livekit/token', async (req, res) => {
   }
 });
 
+// Ruta RTMP para transmitir juegos desde apps externas (Glip / PRISM Live Studio).
+app.get('/api/rtmp-juego', async (req, res) => {
+  if (!ingressClient) return res.status(503).json({ error: 'LiveKit no activo' });
+  try {
+    const roomId = String(req.query.room || '').trim();
+    if (!roomId) return res.status(400).json({ error: 'Falta ?room=ID_DE_SALA' });
+
+    const room = store.getRoom(roomId);
+    const identity = room ? room.hostId : `rtmp-${roomId}`;
+
+    const existentes = await ingressClient.listIngress({ roomName: roomId });
+    if (existentes.length > 0) {
+      return res.json({ roomId, url: existentes[0].url, streamKey: existentes[0].streamKey });
+    }
+
+    const nuevo = await ingressClient.createIngress(IngressInput.RTMP_INPUT, {
+      name: `juego-${roomId}`,
+      roomName: roomId,
+      participantIdentity: identity,
+      participantName: room ? room.hostName : 'Juego en Vivo'
+    });
+
+    res.json({ roomId, url: nuevo.url, streamKey: nuevo.streamKey });
+  } catch (err) {
+    console.error('Error creando RTMP Ingress:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.use('/api', (_req, res) => res.status(404).json({ error: 'No encontrado' }));
 
 app.get('*', (_req, res) => {
@@ -427,7 +460,7 @@ async function handleMessage(ws, msg, now) {
         sfuEnabled
       });
       if (viewersCount <= 50) {
-        broadcastToRoom(room, { type: 'chat-system', text: `${ws.displayName} se unió al live` });
+        broadcastToRoom(room, { type: 'chat-system', text: `${ws.displayName} se uni\u00F3 al live` });
       }
       return;
     }
